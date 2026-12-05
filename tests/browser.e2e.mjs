@@ -459,6 +459,20 @@ try {
   assert.equal(aiCalls, aiCallsBeforeLocalImport);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
 
+  // Guest mode can use local memory cards without an account or AI.
+  await page.locator('[data-view="memorize"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#memorizeStatus")?.textContent.includes("共 1 个词条")
+  );
+  await page.locator("#startMemorizeButton").click();
+  await page.locator("#memoryCard").waitFor({ state: "visible" });
+  await page.locator("#revealMeaningButton").click();
+  await page.locator("#memoryDetails").waitFor({ state: "visible" });
+  assert.match(await page.locator("#memoryMeanings").textContent(), /苹果/);
+  await page.locator("#endMemorizeButton").click();
+  await page.locator("#memoryEmpty").waitFor({ state: "visible" });
+  await page.locator('[data-view="library"]').click();
+
   // A designated account is required by Supabase and receives the local guest data.
   await page.locator("#accountButton").click();
   await page.locator("#loginEmail").fill("owner@example.com");
@@ -516,6 +530,64 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 10);
   assert.match(await page.locator("#wordTableBody").textContent(), /look forward to/);
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
+
+  // Memory mode reveals meaning only after self-recall and schedules the next review.
+  await page.locator('[data-view="memorize"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#memorizeStatus")?.textContent.includes("共 10 个词条")
+  );
+  assert.equal(await page.locator("#memorizeDueCount").textContent(), "0");
+  assert.equal(await page.locator("#memorizeNewCount").textContent(), "10");
+  assert.equal(await page.locator("#memorizeLearnedCount").textContent(), "0");
+  assert.equal(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+    ),
+    0
+  );
+  await page.locator("#startMemorizeButton").click();
+  await page.locator("#memoryCard").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#memoryDetails").isVisible(), false);
+  const memoryWord = await page.locator("#memoryWord").textContent();
+  assert.ok(memoryWord);
+  const memorySpokenBefore = await page.evaluate(() => window.__spoken.length);
+  await page.locator("#speakMemoryWordButton").click();
+  assert.ok((await page.evaluate(() => window.__spoken.length)) > memorySpokenBefore);
+  for (let index = 0; index < 10; index += 1) {
+    await page.locator("#revealMeaningButton").click();
+    await page.locator("#memoryDetails").waitFor({ state: "visible" });
+    if (index === 0 && process.env.CAPTURE_MEMORY) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(450);
+      await page.screenshot({
+        path: "test-results/memory-mobile.png",
+        fullPage: true,
+      });
+      await page.setViewportSize({ width: 1360, height: 900 });
+    }
+    const rating = index === 9 ? 0 : index === 8 ? 1 : 2;
+    await page.locator(`[data-memory-rating="${rating}"]`).click();
+    if (index < 9) {
+      await page.waitForFunction(
+        () => document.querySelector("#memoryDetails")?.hidden === true
+      );
+    }
+  }
+  await page.locator("#memoryResult").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#memoryResultTotal").textContent(), "10");
+  assert.equal(await page.locator("#memoryResultAgain").textContent(), "1");
+  assert.equal(await page.locator("#memoryResultHard").textContent(), "1");
+  assert.equal(await page.locator("#memoryResultGood").textContent(), "8");
+  await page.locator("#memorizeWordbook").selectOption("ielts");
+  await page.waitForFunction(() =>
+    document.querySelector("#memorizeStatus")?.textContent.includes("共 7298 个词条")
+  );
+  await page.locator("#startMemorizeButton").click();
+  await page.locator("#memoryCard").waitFor({ state: "visible" });
+  assert.ok(await page.locator("#memoryWord").textContent());
+  await page.locator("#endMemorizeButton").click();
+  await page.locator("#memoryEmpty").waitFor({ state: "visible" });
+  await page.locator('[data-view="library"]').click();
 
   // Manual definitions take source priority and support multiple senses.
   const appleRow = page
@@ -600,6 +672,13 @@ try {
         observedSpoken = after;
         assert.ok((await page.evaluate(() => window.__speechCancelCount)) >= 2);
       }
+      if (type === "zh-en" && answered === 0) {
+        const before = await page.evaluate(() => window.__spoken.length);
+        await page.locator("#playAudioButton").click();
+        await page.locator("#replayAudioButton").click();
+        const after = await page.evaluate(() => window.__spoken.length);
+        assert.equal(after, before + 2);
+      }
 
       let answer;
       if (type === "en-zh") {
@@ -681,6 +760,15 @@ try {
   assert.equal(collections.has("words"), true);
   assert.equal(collections.has("sessions"), true);
   assert.equal(collections.has("settings"), true);
+  assert.equal(
+    [...cloudRecords.values()].some(
+      (record) =>
+        record.user_id === cloudUsers.get("owner@example.com").id &&
+        record.collection === "settings" &&
+        record.record_key === "learningProgress:local"
+    ),
+    true
+  );
   const syncedApple = [...cloudRecords.values()].find(
     (record) =>
       record.user_id === cloudUsers.get("owner@example.com").id &&
@@ -725,8 +813,9 @@ try {
   await secondPage.locator('[data-close-dialog="accountDialog"]').click();
   await secondPage.locator('[data-view="stats"]').click();
   await secondPage.waitForFunction(
-    () => document.querySelectorAll("#sessionList .session-item").length === 4
+    () => document.querySelectorAll("#sessionList .session-item").length === 5
   );
+  assert.match(await secondPage.locator("#sessionList").textContent(), /记背单词/);
 
   // A different invited account must not receive the first user's cache or cloud rows.
   secondPage.once("dialog", (dialog) => dialog.accept());

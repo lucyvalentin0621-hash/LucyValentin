@@ -23,6 +23,7 @@ import {
   judgeChineseMeaning,
   maskSourceLabel,
   mergeInputEntries,
+  nextLearningProgress,
   normalizeEnglishAnswer,
   normalizeSpaces,
   parseBilingualInput,
@@ -40,6 +41,8 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const DEFAULT_SETTINGS = {
   mode: "mixed",
   count: "10",
+  memorizeWordbook: "local",
+  memorizeCount: "10",
   voiceURI: "",
   rate: 0.85,
   aiEnabled: false,
@@ -68,6 +71,10 @@ const WORDBOOK_LABELS = {
   cet6: "大学英语六级",
 };
 
+const MEMORY_BOOK_IDS = Object.freeze(["local", "ielts", "dse", "cet4", "cet6"]);
+const LEARNING_PROGRESS_PREFIX = "learningProgress:";
+const MEMORY_RATING_LABELS = Object.freeze(["不认识", "模糊", "想起来"]);
+
 const DAILY_ART = [
   { file: "golden-dawn.webp", label: "金色云海", position: "center" },
   { file: "alpine-mist.webp", label: "雾岭清晨", position: "center 42%" },
@@ -82,6 +89,10 @@ const state = {
   words: [],
   wordMap: new Map(),
   sessions: [],
+  learningProgress: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
+  memorizeSession: null,
+  lastMemorizeResult: null,
+  memorizeLoading: false,
   settings: { ...DEFAULT_SETTINGS },
   library: {
     query: "",
@@ -172,6 +183,38 @@ const elements = {
   startQuizButton: $("#startQuizButton"),
   quickStartButton: $("#quickStartButton"),
   quizPoolCount: $("#quizPoolCount"),
+  memorizeWordbook: $("#memorizeWordbook"),
+  memorizeCount: $("#memorizeCount"),
+  startMemorizeButton: $("#startMemorizeButton"),
+  quickMemorizeButton: $("#quickMemorizeButton"),
+  memorizeStatus: $("#memorizeStatus"),
+  memorizeDueCount: $("#memorizeDueCount"),
+  memorizeNewCount: $("#memorizeNewCount"),
+  memorizeLearnedCount: $("#memorizeLearnedCount"),
+  memoryEmpty: $("#memoryEmpty"),
+  memoryCard: $("#memoryCard"),
+  memoryResult: $("#memoryResult"),
+  memoryBookLabel: $("#memoryBookLabel"),
+  memoryProgressLabel: $("#memoryProgressLabel"),
+  memoryProgressBar: $("#memoryProgressBar"),
+  memoryWordMeta: $("#memoryWordMeta"),
+  memoryWord: $("#memoryWord"),
+  speakMemoryWordButton: $("#speakMemoryWordButton"),
+  revealMeaningButton: $("#revealMeaningButton"),
+  memoryDetails: $("#memoryDetails"),
+  memoryMeanings: $("#memoryMeanings"),
+  memorySynonyms: $("#memorySynonyms"),
+  memoryDerivatives: $("#memoryDerivatives"),
+  memoryExample: $("#memoryExample"),
+  memoryExampleEn: $("#memoryExampleEn"),
+  memoryExampleZh: $("#memoryExampleZh"),
+  memoryRatingRow: $(".memory-rating-row"),
+  memoryResultTotal: $("#memoryResultTotal"),
+  memoryResultAgain: $("#memoryResultAgain"),
+  memoryResultHard: $("#memoryResultHard"),
+  memoryResultGood: $("#memoryResultGood"),
+  memoryAgainButton: $("#memoryAgainButton"),
+  endMemorizeButton: $("#endMemorizeButton"),
   voiceSelect: $("#voiceSelect"),
   speechRate: $("#speechRate"),
   speechRateValue: $("#speechRateValue"),
@@ -538,12 +581,46 @@ function rebuildWordMap() {
   state.wordMap = new Map(state.words.map((word) => [word.key, word]));
 }
 
+function normalizeLearningMap(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const output = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (["__proto__", "constructor", "prototype"].includes(key)) continue;
+    if (!key || !item || typeof item !== "object") continue;
+    const stage = Math.min(7, Math.max(0, Number.parseInt(item.stage, 10) || 0));
+    const dueAt = Number(item.dueAt);
+    if (!Number.isFinite(dueAt)) continue;
+    output[key] = {
+      stage,
+      intervalDays: Math.max(0, Number(item.intervalDays) || 0),
+      dueAt,
+      lastReviewedAt: Number(item.lastReviewedAt) || null,
+      updatedAt: Number(item.updatedAt) || dueAt,
+      reviews: Math.max(0, Number(item.reviews) || 0),
+      lapses: Math.max(0, Number(item.lapses) || 0),
+      lastRating: Math.min(2, Math.max(0, Number(item.lastRating) || 0)),
+      mastered: stage >= 5 || item.mastered === true,
+    };
+  }
+  return output;
+}
+
+async function loadLearningProgress() {
+  const values = await Promise.all(
+    MEMORY_BOOK_IDS.map((id) => db.getSetting(`${LEARNING_PROGRESS_PREFIX}${id}`, {}))
+  );
+  state.learningProgress = Object.fromEntries(
+    MEMORY_BOOK_IDS.map((id, index) => [id, normalizeLearningMap(values[index])])
+  );
+}
+
 async function loadAllData() {
   const [words, sessions, savedSettings] = await Promise.all([
     db.getAllWords(),
     db.getAllSessions(20),
     db.getSetting("userSettings", DEFAULT_SETTINGS),
   ]);
+  await loadLearningProgress();
   state.words = words;
   state.sessions = sessions;
   state.settings = {
@@ -553,6 +630,12 @@ async function loadAllData() {
   if (!Object.hasOwn(MODE_LABELS, state.settings.mode)) state.settings.mode = "mixed";
   if (!["10", "20", "30", "all"].includes(String(state.settings.count))) {
     state.settings.count = "10";
+  }
+  if (!["10", "20", "30"].includes(String(state.settings.memorizeCount))) {
+    state.settings.memorizeCount = "10";
+  }
+  if (!MEMORY_BOOK_IDS.includes(state.settings.memorizeWordbook)) {
+    state.settings.memorizeWordbook = "local";
   }
   if (
     !["local", ...SHARED_WORDBOOKS.filter((book) => book.id !== "trending").map((book) => book.id)]
@@ -589,6 +672,8 @@ function applySettingsToForm() {
   elements.quizMode.value = state.settings.mode;
   elements.quizWordbook.value = state.settings.wordbook;
   elements.quizCount.value = String(state.settings.count);
+  elements.memorizeWordbook.value = state.settings.memorizeWordbook;
+  elements.memorizeCount.value = String(state.settings.memorizeCount);
   elements.speechRate.value = String(state.settings.rate);
   elements.speechRateValue.textContent = Number(state.settings.rate).toFixed(2);
 }
@@ -858,7 +943,7 @@ async function speakWordByKey(key, options) {
 }
 
 function switchView(view, { updateHash = true } = {}) {
-  const target = ["library", "shared", "study", "stats", "data"].includes(view)
+  const target = ["library", "shared", "memorize", "study", "stats", "data"].includes(view)
     ? view
     : "library";
   for (const button of $$(".nav-button")) {
@@ -871,6 +956,10 @@ function switchView(view, { updateHash = true } = {}) {
   }
   if (updateHash && window.location.hash !== `#${target}`) {
     history.replaceState(null, "", `#${target}`);
+  }
+  if (target === "memorize") {
+    renderMemorize();
+    updateMemorizeOverview().catch(() => {});
   }
   if (target === "study") renderQuiz();
   if (target === "shared") {
@@ -1533,6 +1622,7 @@ function renderAll() {
   renderStats();
   updateQuizPoolCount();
   renderQuiz();
+  renderMemorize();
   updateAIAccessUI();
   renderCheckin();
 }
@@ -1774,6 +1864,10 @@ async function deleteSingleWord(key) {
   if (!word) return;
   if (!window.confirm(`确定删除“${word.word}”吗？`)) return;
   await db.deleteWord(key);
+  if (state.learningProgress.local?.[key]) {
+    delete state.learningProgress.local[key];
+    scheduleLearningProgressSave("local");
+  }
   if (state.round?.current?.key === key && !state.round.feedback) {
     state.round.current = null;
   }
@@ -2193,7 +2287,10 @@ async function importSharedWords(keys = null) {
 }
 
 async function deleteAllDataWithDoubleConfirmation() {
-  if (!state.words.length && !state.sessions.length) {
+  const hasLearningProgress = MEMORY_BOOK_IDS.some(
+    (id) => Object.keys(state.learningProgress[id] || {}).length > 0
+  );
+  if (!state.words.length && !state.sessions.length && !hasLearningProgress) {
     toast("当前没有可删除的数据。");
     return;
   }
@@ -2221,6 +2318,9 @@ async function deleteAllDataWithDoubleConfirmation() {
   state.sessions = [];
   state.wordMap = new Map();
   state.round = null;
+  state.memorizeSession = null;
+  state.lastMemorizeResult = null;
+  state.learningProgress = Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}]));
   state.lastResult = null;
   state.library.page = 1;
   state.settings = { ...DEFAULT_SETTINGS };
@@ -2289,7 +2389,15 @@ function renderSessions() {
       element(
         "strong",
         "",
-        `${MODE_LABELS[session.mode] || "抽背"} · ${session.label === "wrong-review" ? "错题复习" : "常规轮次"}`
+        `${
+          session.mode === "memorize" ? "记背单词" : MODE_LABELS[session.mode] || "抽背"
+        } · ${
+          session.mode === "memorize"
+            ? "间隔复习"
+            : session.label === "wrong-review"
+              ? "错题复习"
+              : "常规轮次"
+        }`
       ),
       element(
         "span",
@@ -2318,6 +2426,344 @@ function renderDifficultWords() {
     copy.append(element("strong", "", word.word), element("span", "", formatMeanings(word.meanings)));
     item.append(copy, element("span", "wrong-count", `错 ${word.wrongCount} 次`));
     elements.difficultList.append(item);
+  }
+}
+
+const learningProgressSaveTimers = new Map();
+
+async function persistLearningProgress(source) {
+  if (!MEMORY_BOOK_IDS.includes(source)) return;
+  clearTimeout(learningProgressSaveTimers.get(source));
+  learningProgressSaveTimers.delete(source);
+  await db.setSetting(
+    `${LEARNING_PROGRESS_PREFIX}${source}`,
+    state.learningProgress[source] || {}
+  );
+}
+
+function scheduleLearningProgressSave(source) {
+  clearTimeout(learningProgressSaveTimers.get(source));
+  learningProgressSaveTimers.set(
+    source,
+    setTimeout(() => {
+      persistLearningProgress(source).catch(() => {
+        toast("记背进度暂时无法保存，请检查浏览器存储空间。", "error");
+      });
+    }, 450)
+  );
+}
+
+function memorySourceTitle(source) {
+  return source === "local"
+    ? WORDBOOK_LABELS.local
+    : getSharedWordbook(source)?.title || source;
+}
+
+async function getMemoryBookContext(source) {
+  if (source === "local") {
+    const words = eligibleQuizWords(state.words).sort((a, b) =>
+      a.word.localeCompare(b.word, "en")
+    );
+    return {
+      source,
+      title: WORDBOOK_LABELS.local,
+      allKeys: words.map((word) => word.key),
+      localWords: new Map(words.map((word) => [word.key, word])),
+    };
+  }
+  const book = getSharedWordbook(source);
+  if (!book) throw new Error("找不到所选词书。");
+  const manifest = await loadSharedManifest(book);
+  const record = state.shared.loadedBooks[source] || {
+    manifest,
+    shards: {},
+    searchResults: null,
+    searching: false,
+    searchComplete: false,
+  };
+  record.manifest = manifest;
+  record.shards = record.shards || {};
+  state.shared.loadedBooks[source] = record;
+  return {
+    source,
+    title: book.title,
+    book,
+    manifest,
+    record,
+    allKeys: Object.keys(manifest.wordShards || {}),
+  };
+}
+
+async function loadMemoryWords(context, keys) {
+  if (context.source === "local") {
+    return keys.map((key) => context.localWords.get(key)).filter(Boolean);
+  }
+  const shardGroups = new Map();
+  for (const key of keys) {
+    const shardIndex = Number(context.manifest.wordShards?.[key]);
+    if (!Number.isInteger(shardIndex)) continue;
+    if (!shardGroups.has(shardIndex)) shardGroups.set(shardIndex, []);
+    shardGroups.get(shardIndex).push(key);
+  }
+  await Promise.all(
+    [...shardGroups.keys()].map(async (shardIndex) => {
+      const shard = await loadSharedShard(context.manifest, shardIndex);
+      context.record.shards[shardIndex] = shard;
+    })
+  );
+  const words = new Map(
+    Object.values(context.record.shards || {})
+      .flatMap((shard) => shard.words || [])
+      .map((word) => [word.key, normalizeSharedWord(word)])
+  );
+  return keys.map((key) => words.get(key)).filter(Boolean);
+}
+
+function memorySelection(source, allKeys) {
+  const progress = state.learningProgress[source] || {};
+  const keySet = new Set(allKeys);
+  const now = Date.now();
+  const due = Object.entries(progress)
+    .filter(([key, item]) => keySet.has(key) && Number(item.dueAt) <= now)
+    .sort((a, b) => Number(a[1].dueAt) - Number(b[1].dueAt))
+    .map(([key]) => key);
+  const dueSet = new Set(due);
+  const unseen = allKeys.filter((key) => !progress[key] && !dueSet.has(key));
+  return {
+    due,
+    unseen,
+    learnedCount: allKeys.length - unseen.length,
+    candidates: [...new Set([...due, ...unseen])],
+  };
+}
+
+async function updateMemorizeOverview() {
+  const source = state.settings.memorizeWordbook || "local";
+  elements.memorizeStatus.textContent = "正在读取词书…";
+  elements.startMemorizeButton.disabled = true;
+  elements.quickMemorizeButton.disabled = true;
+  try {
+    const context = await getMemoryBookContext(source);
+    const selection = memorySelection(source, context.allKeys);
+    elements.memorizeDueCount.textContent = String(selection.due.length);
+    elements.memorizeNewCount.textContent = String(selection.unseen.length);
+    elements.memorizeLearnedCount.textContent = String(
+      selection.learnedCount
+    );
+    elements.memorizeStatus.textContent =
+      selection.candidates.length > 0
+        ? `${context.title} · 共 ${context.allKeys.length} 个词条`
+        : `${context.title} · 今天没有待学习或到期的词条`;
+    elements.startMemorizeButton.disabled = selection.candidates.length === 0;
+    elements.quickMemorizeButton.disabled = selection.candidates.length === 0;
+  } catch (error) {
+    elements.memorizeDueCount.textContent = "0";
+    elements.memorizeNewCount.textContent = "0";
+    elements.memorizeLearnedCount.textContent = "0";
+    elements.memorizeStatus.textContent = `词书暂时无法读取：${error.message}`;
+  }
+}
+
+async function persistActiveMemorizeSession() {
+  if (!state.memorizeSession) return;
+  await db.setSetting("activeMemorize", state.memorizeSession).catch(() => {});
+}
+
+function renderMemorize() {
+  const session = state.memorizeSession;
+  const result = state.lastMemorizeResult;
+  elements.memoryEmpty.hidden = Boolean(session) || Boolean(result);
+  elements.memoryCard.hidden = !session;
+  elements.memoryResult.hidden = Boolean(session) || !result;
+
+  if (result && !session) {
+    elements.memoryResultTotal.textContent = String(result.total);
+    elements.memoryResultAgain.textContent = String(result.again);
+    elements.memoryResultHard.textContent = String(result.hard);
+    elements.memoryResultGood.textContent = String(result.good);
+    return;
+  }
+  if (!session?.current) return;
+
+  const word = session.current;
+  const ratedCount = session.results.length;
+  const percent = session.total ? (ratedCount / session.total) * 100 : 0;
+  elements.memoryBookLabel.textContent = session.bookTitle;
+  elements.memoryProgressLabel.textContent = `已记 ${ratedCount} / ${session.total}`;
+  elements.memoryProgressBar.style.width = `${Math.min(100, percent)}%`;
+  elements.memoryWordMeta.textContent = [word.partOfSpeech, word.phonetic]
+    .filter(Boolean)
+    .join(" · ");
+  elements.memoryWord.textContent = word.word;
+
+  clearElement(elements.memoryMeanings);
+  for (const meaning of parseMeaningList(word.meanings)) {
+    elements.memoryMeanings.append(element("strong", "", meaning));
+  }
+  elements.memorySynonyms.textContent = word.synonyms?.length
+    ? word.synonyms.join("；")
+    : "暂无";
+  elements.memoryDerivatives.textContent = word.derivatives?.length
+    ? word.derivatives.join("；")
+    : "暂无";
+  const example = word.example;
+  elements.memoryExample.hidden = !example?.en && !example?.zh;
+  elements.memoryExampleEn.textContent = example?.en || "";
+  elements.memoryExampleZh.textContent = example?.zh || "";
+  elements.memoryDetails.hidden = session.revealed !== true;
+  elements.revealMeaningButton.hidden = session.revealed === true;
+}
+
+async function startMemorizeSession() {
+  if (state.memorizeLoading) return;
+  if (
+    state.memorizeSession &&
+    !window.confirm("当前有一组记背尚未完成，开始新一组会放弃现有进度。是否继续？")
+  ) {
+    return;
+  }
+  state.memorizeLoading = true;
+  elements.startMemorizeButton.disabled = true;
+  elements.quickMemorizeButton.disabled = true;
+  try {
+    const source = state.settings.memorizeWordbook || "local";
+    const context = await getMemoryBookContext(source);
+    const selection = memorySelection(source, context.allKeys);
+    const limit = Math.max(1, Number(state.settings.memorizeCount) || 10);
+    const keys = selection.candidates.slice(0, limit);
+    if (!keys.length) {
+      toast("今天没有更多需要记背的词条。");
+      return;
+    }
+    elements.memorizeStatus.textContent = `正在准备 ${keys.length} 张卡片…`;
+    const words = await loadMemoryWords(context, keys);
+    if (!words.length) {
+      toast("没有读取到可记背的词条。", "error");
+      return;
+    }
+    state.lastMemorizeResult = null;
+    state.memorizeSession = {
+      id: globalThis.crypto?.randomUUID?.() || `memory-${Date.now()}`,
+      source,
+      bookTitle: context.title,
+      total: words.length,
+      current: words[0],
+      remaining: words.slice(1),
+      results: [],
+      revealed: false,
+      startedAt: Date.now(),
+    };
+    await persistActiveMemorizeSession();
+    switchView("memorize");
+    renderMemorize();
+  } catch (error) {
+    toast(`记背词书准备失败：${error.message}`, "error", 5600);
+  } finally {
+    state.memorizeLoading = false;
+    updateMemorizeOverview().catch(() => {});
+  }
+}
+
+function revealMemoryMeaning() {
+  if (!state.memorizeSession?.current) return;
+  state.memorizeSession.revealed = true;
+  persistActiveMemorizeSession();
+  renderMemorize();
+}
+
+async function rateMemorizeCard(rating) {
+  const session = state.memorizeSession;
+  if (!session?.current || session.revealed !== true) return;
+  const word = session.current;
+  const progress = state.learningProgress[session.source] || {};
+  progress[word.key] = nextLearningProgress(progress[word.key], rating);
+  state.learningProgress[session.source] = progress;
+  session.results.push({
+    key: word.key,
+    word: word.word,
+    meanings: [...word.meanings],
+    partOfSpeech: word.partOfSpeech || "",
+    rating,
+    answeredAt: Date.now(),
+  });
+  scheduleLearningProgressSave(session.source);
+
+  const next = session.remaining.shift();
+  if (next) {
+    session.current = next;
+    session.revealed = false;
+    await persistActiveMemorizeSession();
+    renderMemorize();
+    return;
+  }
+  await finishMemorizeSession();
+}
+
+async function finishMemorizeSession() {
+  const session = state.memorizeSession;
+  if (!session) return;
+  const total = session.results.length;
+  const counts = [0, 0, 0];
+  for (const item of session.results) counts[item.rating] += 1;
+  state.lastMemorizeResult = {
+    total,
+    again: counts[0],
+    hard: counts[1],
+    good: counts[2],
+  };
+  await persistLearningProgress(session.source);
+  await db.deleteSetting("activeMemorize").catch(() => {});
+  state.memorizeSession = null;
+  if (total > 0) {
+    await db.addSession(
+      {
+        completedAt: Date.now(),
+        mode: "memorize",
+        label: "memory",
+        wordbookId: session.source,
+        wordbookTitle: session.bookTitle,
+        total,
+        correct: counts[2],
+        wrong: counts[0],
+        accuracy: Math.round((counts[2] / total) * 100),
+        history: session.results,
+        wrongWords: [],
+      },
+      20
+    );
+    state.sessions = await db.getAllSessions(20);
+    await recordCheckin({ automatic: true });
+  }
+  renderAll();
+  renderMemorize();
+  await updateMemorizeOverview();
+}
+
+async function endMemorizeSessionEarly() {
+  const session = state.memorizeSession;
+  if (!session) return;
+  if (!session.results.length) {
+    await db.deleteSetting("activeMemorize").catch(() => {});
+    state.memorizeSession = null;
+    renderMemorize();
+    return;
+  }
+  if (window.confirm("结束本轮并保存已经做出的记忆评分吗？")) {
+    await finishMemorizeSession();
+  }
+}
+
+async function restoreActiveMemorizeSession() {
+  const saved = await db.getSetting("activeMemorize", null).catch(() => null);
+  if (
+    saved &&
+    typeof saved === "object" &&
+    saved.current?.word &&
+    Array.isArray(saved.remaining) &&
+    Array.isArray(saved.results)
+  ) {
+    state.memorizeSession = saved;
+    renderMemorize();
   }
 }
 
@@ -2517,6 +2963,7 @@ function renderQuiz() {
       elements.questionPrompt.append(element("span", "pos", word.partOfSpeech));
     }
     elements.questionPrompt.append(document.createTextNode(formatMeanings(word.meanings)));
+    elements.audioControls.hidden = false;
   } else if (questionType === "en-zh") {
     if (word.partOfSpeech) {
       elements.questionPrompt.append(element("span", "pos", word.partOfSpeech));
@@ -2914,10 +3361,13 @@ function exportJson() {
     exportedAt: new Date().toISOString(),
     words: state.words,
     sessions: state.sessions,
+    learningProgress: state.learningProgress,
     settings: {
       mode: state.settings.mode,
       count: state.settings.count,
       wordbook: state.settings.wordbook,
+      memorizeCount: state.settings.memorizeCount,
+      memorizeWordbook: state.settings.memorizeWordbook,
       checkinDates: state.settings.checkinDates,
       voiceURI: state.settings.voiceURI,
       rate: state.settings.rate,
@@ -3121,6 +3571,7 @@ async function importFile(file) {
     let rawWords = [];
     let rawSessions = [];
     let importedSettings = null;
+    let importedProgress = null;
     if (extension === "csv" || (!text.trim().startsWith("{") && !text.trim().startsWith("["))) {
       rawWords = parseCsv(text);
     } else {
@@ -3129,6 +3580,10 @@ async function importFile(file) {
       rawSessions = Array.isArray(payload?.sessions) ? payload.sessions : [];
       importedSettings =
         payload?.settings && typeof payload.settings === "object" ? payload.settings : null;
+      importedProgress =
+        payload?.learningProgress && typeof payload.learningProgress === "object"
+          ? payload.learningProgress
+          : null;
     }
     if (!Array.isArray(rawWords)) throw new Error("备份中缺少 words 数组。");
 
@@ -3183,6 +3638,9 @@ async function importFile(file) {
       if (["10", "20", "30", "all"].includes(String(importedSettings.count))) {
         state.settings.count = String(importedSettings.count);
       }
+      if (["10", "20", "30"].includes(String(importedSettings.memorizeCount))) {
+        state.settings.memorizeCount = String(importedSettings.memorizeCount);
+      }
       if (
         ["local", ...SHARED_WORDBOOKS.filter((book) => book.id !== "trending").map((book) => book.id)]
           .includes(importedSettings.wordbook)
@@ -3191,6 +3649,9 @@ async function importFile(file) {
       }
       if (typeof importedSettings.voiceURI === "string") {
         state.settings.voiceURI = importedSettings.voiceURI;
+      }
+      if (MEMORY_BOOK_IDS.includes(importedSettings.memorizeWordbook)) {
+        state.settings.memorizeWordbook = importedSettings.memorizeWordbook;
       }
       const rate = Number(importedSettings.rate);
       if (Number.isFinite(rate)) state.settings.rate = Math.min(1.5, Math.max(0.5, rate));
@@ -3203,6 +3664,20 @@ async function importFile(file) {
       }
       await saveSettings();
       applySettingsToForm();
+    }
+
+    if (importedProgress) {
+      for (const source of MEMORY_BOOK_IDS) {
+        const incoming = normalizeLearningMap(importedProgress[source]);
+        const existing = state.learningProgress[source] || {};
+        for (const [key, item] of Object.entries(incoming)) {
+          if (!existing[key] || Number(item.updatedAt) >= Number(existing[key].updatedAt)) {
+            existing[key] = item;
+          }
+        }
+        state.learningProgress[source] = existing;
+        await persistLearningProgress(source);
+      }
     }
 
     await loadAllData();
@@ -3371,6 +3846,34 @@ function bindEvents() {
     state.settings.count = elements.quizCount.value;
     await saveSettings();
   });
+  elements.memorizeWordbook.addEventListener("change", async () => {
+    state.settings.memorizeWordbook = elements.memorizeWordbook.value;
+    await saveSettings();
+    updateMemorizeOverview().catch(() => {});
+  });
+  elements.memorizeCount.addEventListener("change", async () => {
+    state.settings.memorizeCount = elements.memorizeCount.value;
+    await saveSettings();
+  });
+  elements.startMemorizeButton.addEventListener("click", startMemorizeSession);
+  elements.quickMemorizeButton.addEventListener("click", () => {
+    elements.memorizeCount.value = "10";
+    state.settings.memorizeCount = "10";
+    saveSettings();
+    startMemorizeSession();
+  });
+  elements.speakMemoryWordButton.addEventListener("click", () => {
+    const word = state.memorizeSession?.current;
+    if (word) speakWord(word.word);
+  });
+  elements.revealMeaningButton.addEventListener("click", revealMemoryMeaning);
+  elements.memoryRatingRow.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-memory-rating]");
+    if (!button) return;
+    rateMemorizeCard(Number(button.dataset.memoryRating));
+  });
+  elements.endMemorizeButton.addEventListener("click", endMemorizeSessionEarly);
+  elements.memoryAgainButton.addEventListener("click", startMemorizeSession);
   elements.startQuizButton.addEventListener("click", startRegularRound);
   elements.quickStartButton.addEventListener("click", () => {
     elements.quizMode.value = "mixed";
@@ -3478,6 +3981,7 @@ async function initialize() {
   }
   await reloadAfterCloudChange();
   await restoreActiveRound();
+  await restoreActiveMemorizeSession();
   const requestedView = window.location.hash.replace(/^#/, "") || "library";
   switchView(requestedView, { updateHash: false });
   renderQuiz();

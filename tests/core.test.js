@@ -5,10 +5,12 @@ import {
   formatMeanings,
   judgeAnswer,
   judgeChineseMeaning,
+  LEARNING_INTERVALS,
   mergeInputEntries,
   parseBilingualInput,
   parseInputText,
   parseMeaningList,
+  nextLearningProgress,
   shuffle,
   toWordKey,
 } from "../public/js/core.js";
@@ -197,6 +199,40 @@ test("round queue never repeats a word and respects selected count", () => {
   assert.equal(queue.keys.length, 20);
   assert.equal(new Set(queue.keys).size, 20);
   assert.ok(queue.types.every((type) => ["zh-en", "audio", "en-zh"].includes(type)));
+});
+
+test("memory ratings update stages and future review dates", () => {
+  const now = new Date(2026, 11, 5, 18, 0, 0).getTime();
+  const first = nextLearningProgress(null, 2, now);
+  assert.equal(first.stage, 1);
+  assert.equal(first.intervalDays, LEARNING_INTERVALS[0]);
+  assert.ok(first.dueAt > now);
+
+  const third = nextLearningProgress(
+    { stage: 2, intervalDays: LEARNING_INTERVALS[1], reviews: 2 },
+    2,
+    now
+  );
+  assert.equal(third.stage, 3);
+  assert.equal(third.intervalDays, LEARNING_INTERVALS[2]);
+
+  const hard = nextLearningProgress(
+    { stage: 4, intervalDays: LEARNING_INTERVALS[3], reviews: 4 },
+    1,
+    now
+  );
+  assert.equal(hard.stage, 4);
+  assert.ok(hard.intervalDays >= 1 && hard.intervalDays < LEARNING_INTERVALS[3]);
+
+  const again = nextLearningProgress(
+    { stage: 5, intervalDays: LEARNING_INTERVALS[4], reviews: 8, lapses: 1 },
+    0,
+    now
+  );
+  assert.equal(again.stage, 0);
+  assert.equal(again.intervalDays, 1);
+  assert.equal(again.lapses, 2);
+  assert.equal(again.mastered, false);
 });
 
 test("server input validation deduplicates and enforces configured limits", () => {

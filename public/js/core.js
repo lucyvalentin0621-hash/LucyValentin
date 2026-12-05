@@ -425,6 +425,47 @@ export function formatPercent(correct, total) {
   return `${Math.round((correct / total) * 100)}%`;
 }
 
+export const LEARNING_INTERVALS = Object.freeze([1, 3, 7, 14, 30, 60, 120]);
+
+export function nextLearningProgress(previous, rating, now = Date.now()) {
+  const value = Number(rating);
+  if (![0, 1, 2].includes(value)) {
+    throw new Error("记忆评分只能是 0、1 或 2。");
+  }
+  const oldStage = Math.min(
+    LEARNING_INTERVALS.length,
+    Math.max(0, Number.parseInt(previous?.stage, 10) || 0)
+  );
+  const oldInterval = Math.max(0, Number(previous?.intervalDays) || 0);
+  let stage;
+  let intervalDays;
+  if (value === 0) {
+    stage = 0;
+    intervalDays = 1;
+  } else if (value === 1) {
+    stage = Math.max(1, Math.min(oldStage, LEARNING_INTERVALS.length - 1));
+    intervalDays =
+      oldInterval > 1 ? Math.max(1, Math.round(oldInterval / 2)) : 1;
+  } else {
+    stage = Math.min(oldStage + 1, LEARNING_INTERVALS.length);
+    intervalDays = LEARNING_INTERVALS[stage - 1];
+  }
+  const due = new Date(now);
+  due.setHours(0, 0, 0, 0);
+  due.setDate(due.getDate() + intervalDays);
+  return {
+    stage,
+    intervalDays,
+    dueAt: due.getTime(),
+    lastReviewedAt: now,
+    updatedAt: now,
+    reviews: Math.max(0, Number(previous?.reviews || 0)) + 1,
+    lapses: Math.max(0, Number(previous?.lapses || 0)) + (value === 0 ? 1 : 0),
+    lastRating: value,
+    mastered: stage >= 5,
+  };
+}
+
 export function safeFileNameDate(date = new Date()) {
   const pad = (value) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}-${pad(
