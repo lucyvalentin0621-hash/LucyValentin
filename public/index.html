@@ -1,0 +1,681 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="输入中英文词对即可本地保存词库，无需 AI token，并进行随机拼写、听音和释义抽背。"
+    />
+    <meta name="theme-color" content="#11211f" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'sha256-BkKP2XO6WOEc3kXOiLr2ZoY83hamalKjPY9xBcbXVuw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co http://127.0.0.1:* http://localhost:*; media-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
+    />
+    <title>词迹 · 英语单词自动释义与随机抽背</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#mainContent">跳到主要内容</a>
+    <header class="site-header">
+      <div class="header-inner">
+        <a class="brand" href="#library" aria-label="词迹首页">
+          <span class="brand-mark" aria-hidden="true">词</span>
+          <span>
+            <strong>词迹</strong>
+            <small>VOCAB TRAIL</small>
+          </span>
+        </a>
+        <nav class="main-nav" aria-label="主导航">
+          <button class="nav-button is-active" type="button" data-view="library">录入词库</button>
+          <button class="nav-button" type="button" data-view="shared">共同词库</button>
+          <button class="nav-button" type="button" data-view="study">开始抽背</button>
+          <button class="nav-button" type="button" data-view="stats">学习统计</button>
+          <button class="nav-button" type="button" data-view="data">数据备份</button>
+        </nav>
+        <div class="service-state" id="serviceState" role="status" aria-live="polite">
+          <span class="state-dot"></span>
+          <span id="serviceStateText">本地模式</span>
+        </div>
+        <button class="account-button" id="accountButton" type="button">登录</button>
+      </div>
+    </header>
+
+    <main id="mainContent" class="page-shell">
+      <div class="fatal-banner" id="fatalBanner" hidden role="alert"></div>
+      <div class="cloud-setup-banner" id="cloudSetupNotice" hidden>
+        <strong>云同步尚未配置</strong>
+        <span id="cloudSetupText">当前词库只保存在这台设备。管理员完成 Supabase 配置后即可登录并在电脑、手机间同步。</span>
+      </div>
+
+      <section class="app-view is-active" id="view-library" aria-labelledby="libraryHeading">
+        <div class="hero">
+          <img
+            class="hero-art"
+            src="./art/journey-landscape.svg"
+            alt=""
+            aria-hidden="true"
+          />
+          <div class="daily-scene-label">
+            <span id="dailyThemeLabel">今日风景</span>
+            <small id="dailyDateLabel"></small>
+          </div>
+          <div class="hero-copy">
+            <p class="eyebrow">DAILY VOCABULARY · 0 TOKEN</p>
+            <h1 id="libraryHeading">今天，轻轻记住<span>一个词。</span></h1>
+            <p class="hero-description">
+              输入中英词对，或选择一本词书开始。学习记录会在设备间同步。
+            </p>
+          </div>
+          <div class="hero-stats" aria-label="词库概览">
+            <div>
+              <strong id="heroTotalWords">0</strong>
+              <span>词条总数</span>
+            </div>
+            <div>
+              <strong id="heroReadyWords">0</strong>
+              <span>可抽背</span>
+            </div>
+            <div>
+              <strong id="heroSessions">0</strong>
+              <span>完成轮次</span>
+            </div>
+          </div>
+        </div>
+
+        <section class="daily-ritual" aria-label="每日打卡">
+          <div class="ritual-copy">
+            <span>DAILY RITUAL</span>
+            <strong>每天留下一点轨迹</strong>
+          </div>
+          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡"></div>
+          <div class="ritual-action">
+            <span id="checkinStreak">连续 0 天</span>
+            <button class="button button-primary button-small" id="checkInButton" type="button">
+              今日打卡
+            </button>
+          </div>
+        </section>
+
+        <div class="workspace-grid">
+          <section class="panel import-panel" aria-labelledby="importHeading">
+            <div class="panel-heading">
+              <div>
+                <p class="section-kicker">01 · ENTRY</p>
+                <h2 id="importHeading">中英文批量录入</h2>
+              </div>
+              <span class="panel-note">每行一个</span>
+            </div>
+
+            <form id="recognizeForm" novalidate>
+              <label class="field-label" for="singleWord">快速添加单个中英词对</label>
+              <div class="inline-input">
+                <input
+                  id="singleWord"
+                  name="singleWord"
+                  type="text"
+                  maxlength="80"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="例如：apple 苹果"
+                />
+                <button class="button button-secondary" id="addSingleButton" type="button">
+                  本地录入
+                </button>
+              </div>
+
+              <div class="field-divider"><span>或者批量粘贴</span></div>
+
+              <label class="field-label" for="bulkWords">批量中英词对</label>
+              <textarea
+                id="bulkWords"
+                name="bulkWords"
+                rows="9"
+                spellcheck="false"
+                placeholder="apple 苹果；苹果公司&#10;environment 环境&#10;take off 起飞；脱下&#10;look forward to 期待；盼望"
+              ></textarea>
+              <p class="field-help">
+                支持英文在前或中文在前，例如“apple 苹果”或“苹果 apple”。每行必须有中文，重复英文会自动去重。
+              </p>
+
+              <div class="local-mode-banner">
+                <strong>本地录入模式</strong>
+                <span>点击下面的“本地录入”只会写入当前浏览器，不连接 AI，不消耗 token。</span>
+              </div>
+
+              <div class="ai-access-card">
+                <div class="ai-access-copy">
+                  <strong>AI 辅助释义</strong>
+                  <span id="aiAccessHint">登录后可以按账户开启或关闭。</span>
+                </div>
+                <label class="switch-control">
+                  <input id="aiToggle" type="checkbox" />
+                  <span aria-hidden="true"></span>
+                  <em>启用</em>
+                </label>
+              </div>
+              <p class="field-help ai-security-note">
+                AI 密钥仅保存在 Supabase 服务端，不会发送到浏览器。所有调用都需要登录、服务端白名单和每日额度。
+              </p>
+
+              <div class="form-actions">
+                <button class="button button-primary" id="localImportButton" type="submit">
+                  本地录入（0 token）
+                </button>
+                <button class="button button-quiet" id="recognizeButton" type="button">
+                  <span>AI 识别纯英文（可能消耗 token）</span>
+                </button>
+                <button class="button button-quiet" id="clearInputButton" type="button">清空输入</button>
+              </div>
+            </form>
+
+            <div class="recognition-panel" id="recognitionPanel" hidden aria-live="polite">
+              <div class="recognition-head">
+                <strong id="recognitionTitle">准备识别</strong>
+                <span id="recognitionCounter">0 / 0</span>
+              </div>
+              <div
+                class="progress"
+                id="recognitionProgress"
+                role="progressbar"
+                aria-valuemin="0"
+                aria-valuemax="100"
+                aria-valuenow="0"
+              >
+                <span></span>
+              </div>
+              <p class="recognition-message" id="recognitionMessage"></p>
+              <div class="failure-list" id="failureList" hidden></div>
+              <button class="button button-small button-secondary" id="retryFailedButton" type="button" hidden>
+                重试失败项
+              </button>
+            </div>
+
+            <div class="ai-notice" id="aiNotice" hidden>
+              <strong>当前为纯本地录入模式</strong>
+              <p>中英词对录入、保存和抽背都可正常使用，不会消耗 AI token。只有你主动点击“AI 识别纯英文”时才需要配置 AI。</p>
+            </div>
+          </section>
+
+          <section class="panel library-panel" aria-labelledby="wordLibraryHeading">
+            <div class="panel-heading library-heading">
+              <div>
+                <p class="section-kicker">02 · LIBRARY</p>
+                <h2 id="wordLibraryHeading">我的词库 <span id="libraryCount" class="count-badge">0</span></h2>
+              </div>
+              <div class="search-box">
+                <label class="sr-only" for="librarySearch">搜索词库</label>
+                <input
+                  id="librarySearch"
+                  type="search"
+                  autocomplete="off"
+                  placeholder="搜索英文或中文释义"
+                />
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="word-table">
+                <thead>
+                  <tr>
+                    <th scope="col">英文</th>
+                    <th scope="col">中文释义 / 词性</th>
+                    <th scope="col">来源</th>
+                    <th scope="col">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="wordTableBody"></tbody>
+              </table>
+              <div class="empty-state" id="libraryEmpty">
+                <span class="empty-symbol" aria-hidden="true">Aa</span>
+                <h3>词库还是空的</h3>
+                <p>在上方粘贴英文单词，点击“自动识别并加入词库”。</p>
+              </div>
+            </div>
+
+            <div class="library-footer">
+              <div class="pagination" id="pagination">
+                <button class="icon-button" id="prevPageButton" type="button" aria-label="上一页">←</button>
+                <span id="pageInfo">第 1 / 1 页</span>
+                <button class="icon-button" id="nextPageButton" type="button" aria-label="下一页">→</button>
+              </div>
+              <button class="text-danger-button" id="deleteAllButton" type="button">删除全部词库</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="app-view" id="view-shared" aria-labelledby="sharedHeading" hidden>
+        <div class="section-intro">
+          <p class="section-kicker">SHARED LIBRARY</p>
+          <h1 id="sharedHeading">共同词库</h1>
+          <p>浏览雅思、DSE、四级、六级和热门主题精选词汇。导入后进入个人词库，不消耗 AI token。</p>
+        </div>
+
+        <div class="shared-layout">
+          <aside class="panel shared-categories" aria-label="共同词库分类">
+            <div class="panel-heading compact">
+              <div>
+                <p class="section-kicker">COLLECTIONS</p>
+                <h2>选择词库</h2>
+              </div>
+            </div>
+            <div class="shared-book-tabs" id="sharedBookTabs"></div>
+            <div class="shared-caveat">
+              这些是热门精选词汇，不是考试机构发布的官方完整词表。
+            </div>
+            <div class="shared-source-list" id="sharedSourceList"></div>
+          </aside>
+
+          <section class="panel shared-browser" aria-labelledby="sharedBookTitle">
+            <div class="panel-heading shared-browser-heading">
+              <div>
+                <p class="section-kicker" id="sharedBookShortTitle">IELTS</p>
+                <h2 id="sharedBookTitle">雅思热门词汇</h2>
+                <p class="shared-book-description" id="sharedBookDescription"></p>
+                <p class="shared-book-source" id="sharedBookSource"></p>
+              </div>
+              <div class="shared-actions">
+                <label class="search-box shared-search" for="sharedSearch">
+                  <span class="sr-only">搜索共同词库</span>
+                  <input id="sharedSearch" type="search" placeholder="搜索英文或中文" />
+                </label>
+                <button class="button button-primary" id="sharedImportAllButton" type="button">
+                  导入本分类
+                </button>
+              </div>
+            </div>
+            <div class="shared-list-meta">
+              <span id="sharedCount">0 个词条</span>
+              <span>已存在的词条会保留你当前的释义</span>
+            </div>
+            <div class="shared-word-list" id="sharedWordList"></div>
+            <div class="library-footer shared-footer">
+              <div class="pagination">
+                <button class="icon-button" id="sharedPrevPageButton" type="button" aria-label="上一页">←</button>
+                <span id="sharedPageInfo">第 1 / 1 页</span>
+                <button class="icon-button" id="sharedNextPageButton" type="button" aria-label="下一页">→</button>
+              </div>
+              <span class="shared-cache-note">首次使用需联网下载，之后可离线抽背</span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="app-view" id="view-study" aria-labelledby="studyHeading" hidden>
+        <div class="section-intro">
+          <p class="section-kicker">03 · RECALL</p>
+          <h1 id="studyHeading">随机抽背</h1>
+          <p>每轮先打乱词条；同一轮内不会重复抽到同一个单词。</p>
+        </div>
+
+        <div class="study-layout">
+          <aside class="panel quiz-settings" aria-labelledby="quizSettingsHeading">
+            <div class="panel-heading compact">
+              <div>
+                <p class="section-kicker">ROUND SETUP</p>
+                <h2 id="quizSettingsHeading">本轮设置</h2>
+              </div>
+            </div>
+
+            <label class="field-label" for="quizWordbook">词书来源</label>
+            <select id="quizWordbook">
+              <option value="local">我的本地词库</option>
+              <option value="ielts">雅思词书（7298）</option>
+              <option value="dse">DSE 词书（3000）</option>
+              <option value="cet4">大学英语四级（3849）</option>
+              <option value="cet6">大学英语六级（5407）</option>
+            </select>
+            <p class="pool-count" id="quizWordbookStatus">本地词库保存在当前账号。</p>
+
+            <label class="field-label" for="quizMode">抽背模式</label>
+            <select id="quizMode">
+              <option value="zh-en">中文释义 → 英文拼写</option>
+              <option value="audio">听音拼写</option>
+              <option value="en-zh">英文 → 中文意思</option>
+              <option value="mixed" selected>混合模式</option>
+            </select>
+
+            <label class="field-label" for="quizCount">本轮题数</label>
+            <select id="quizCount">
+              <option value="10" selected>10 题</option>
+              <option value="20">20 题</option>
+              <option value="30">30 题</option>
+              <option value="all">全部单词</option>
+            </select>
+
+            <button class="button button-primary full-width" id="startQuizButton" type="button">
+              开始一轮
+            </button>
+            <p class="pool-count" id="quizPoolCount">可抽背词条：0</p>
+
+            <div class="voice-settings">
+              <div class="setting-title-row">
+                <strong>英文读音设置</strong>
+                <span id="speechSupportLabel">检测中</span>
+              </div>
+              <div class="speech-warning" id="speechWarning" hidden>
+                当前浏览器不支持语音合成。拼写与释义抽背仍可正常使用。
+              </div>
+              <label class="field-label" for="voiceSelect">英文语音</label>
+              <select id="voiceSelect">
+                <option value="">浏览器默认英文语音</option>
+              </select>
+              <label class="field-label range-label" for="speechRate">
+                语速 <output id="speechRateValue" for="speechRate">0.85</output>×
+              </label>
+              <input id="speechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.85" />
+            </div>
+          </aside>
+
+          <section class="quiz-stage" aria-live="polite">
+            <div class="panel empty-quiz" id="quizEmptyState">
+              <span class="quiz-orbit" aria-hidden="true">A</span>
+              <h2>准备好就抽一题</h2>
+              <p>从左侧选择模式和题数。答错的词会被收录进本轮错题，可结束后单独复习。</p>
+              <button class="button button-secondary" id="quickStartButton" type="button">随机开始 10 题</button>
+            </div>
+
+            <div class="quiz-card" id="quizCard" hidden>
+              <div class="quiz-meta">
+                <span id="quizModeLabel"></span>
+                <span id="quizProgressLabel"></span>
+              </div>
+              <div class="quiz-step-progress">
+                <span id="quizStepProgress"></span>
+              </div>
+
+              <div class="question-area">
+                <p class="question-kicker" id="questionKicker"></p>
+                <div class="question-prompt" id="questionPrompt"></div>
+                <div class="audio-controls" id="audioControls" hidden>
+                  <button class="button button-secondary" id="playAudioButton" type="button">播放读音</button>
+                  <button class="button button-quiet" id="replayAudioButton" type="button">再听一次</button>
+                </div>
+                <form id="answerForm" class="answer-form" autocomplete="off">
+                  <label class="sr-only" for="answerInput">输入答案</label>
+                  <input
+                    id="answerInput"
+                    type="text"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    placeholder="在这里输入答案"
+                  />
+                  <div class="answer-actions">
+                    <button class="button button-primary" id="submitAnswerButton" type="submit">
+                      提交答案
+                    </button>
+                    <button class="button button-quiet" id="skipQuestionButton" type="button">跳过</button>
+                  </div>
+                  <p class="enter-hint">按 Enter 提交；提交后可再次按 Enter 进入下一题。</p>
+                </form>
+              </div>
+
+              <div class="answer-feedback" id="answerFeedback" hidden>
+                <div class="feedback-heading">
+                  <span class="feedback-icon" id="feedbackIcon" aria-hidden="true"></span>
+                  <strong id="feedbackTitle"></strong>
+                </div>
+                <div class="feedback-answer" id="feedbackAnswer"></div>
+                <button class="button button-primary next-question-button" id="nextQuestionButton" type="button">
+                  下一题
+                </button>
+              </div>
+
+              <div class="quiz-toolbar">
+                <button class="text-button" id="endRoundButton" type="button">提前结束本轮</button>
+              </div>
+            </div>
+
+            <div class="panel round-result" id="roundResult" hidden>
+              <p class="section-kicker">ROUND COMPLETE</p>
+              <h2>本轮完成</h2>
+              <div class="result-score">
+                <strong id="resultAccuracy">0%</strong>
+                <span>正确率</span>
+              </div>
+              <div class="result-metrics">
+                <div><strong id="resultTotal">0</strong><span>总题数</span></div>
+                <div><strong id="resultCorrect">0</strong><span>答对</span></div>
+                <div><strong id="resultWrong">0</strong><span>答错</span></div>
+              </div>
+              <div class="result-wrong-list" id="resultWrongList"></div>
+              <div class="result-actions">
+                <button class="button button-primary" id="restartRoundButton" type="button">
+                  重新开始一轮
+                </button>
+                <button class="button button-secondary" id="reviewWrongButton" type="button">
+                  只练错题
+                </button>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <section class="app-view" id="view-stats" aria-labelledby="statsHeading" hidden>
+        <div class="section-intro">
+          <p class="section-kicker">04 · PROGRESS</p>
+          <h1 id="statsHeading">学习统计</h1>
+          <p>查看词库构成、近期成绩和高频错词。数据仅保存在当前浏览器。</p>
+        </div>
+
+        <div class="stat-grid">
+          <article class="stat-card accent">
+            <span>词条总数</span>
+            <strong id="statsTotalWords">0</strong>
+            <small id="statsRecognizedWords">0 个可抽背</small>
+          </article>
+          <article class="stat-card">
+            <span>累计作答</span>
+            <strong id="statsTotalAnswers">0</strong>
+            <small>来自最近 20 轮</small>
+          </article>
+          <article class="stat-card">
+            <span>累计正确率</span>
+            <strong id="statsAccuracy">0%</strong>
+            <small id="statsCorrectAnswers">答对 0 题</small>
+          </article>
+          <article class="stat-card">
+            <span>最近一轮</span>
+            <strong id="statsLatestAccuracy">—</strong>
+            <small id="statsLatestTime">尚无记录</small>
+          </article>
+        </div>
+
+        <div class="stats-layout">
+          <section class="panel" aria-labelledby="recentRoundsHeading">
+            <div class="panel-heading">
+              <div>
+                <p class="section-kicker">HISTORY</p>
+                <h2 id="recentRoundsHeading">最近几轮</h2>
+              </div>
+            </div>
+            <div class="session-list" id="sessionList"></div>
+            <div class="empty-inline" id="sessionEmpty">完成一轮抽背后，这里会出现成绩记录。</div>
+          </section>
+
+          <section class="panel" aria-labelledby="difficultWordsHeading">
+            <div class="panel-heading">
+              <div>
+                <p class="section-kicker">FOCUS</p>
+                <h2 id="difficultWordsHeading">高频错词</h2>
+              </div>
+            </div>
+            <div class="difficult-list" id="difficultList"></div>
+            <div class="empty-inline" id="difficultEmpty">还没有错题记录。</div>
+          </section>
+        </div>
+      </section>
+
+      <section class="app-view" id="view-data" aria-labelledby="dataHeading" hidden>
+        <div class="section-intro">
+          <p class="section-kicker">05 · PORTABILITY</p>
+          <h1 id="dataHeading">数据导入与备份</h1>
+          <p>导出词库、学习记录和界面设置。备份文件不包含任何 AI 服务密钥。</p>
+        </div>
+
+        <div class="data-grid">
+          <section class="panel data-card" aria-labelledby="exportHeading">
+            <span class="data-number">01</span>
+            <h2 id="exportHeading">导出备份</h2>
+            <p>JSON 包含词库、学习记录和设置；CSV 仅包含词库，便于在其他表格工具中查看。</p>
+            <div class="form-actions">
+              <button class="button button-primary" id="exportJsonButton" type="button">导出 JSON</button>
+              <button class="button button-secondary" id="exportCsvButton" type="button">导出 CSV</button>
+            </div>
+          </section>
+
+          <section class="panel data-card" aria-labelledby="importDataHeading">
+            <span class="data-number">02</span>
+            <h2 id="importDataHeading">导入备份</h2>
+            <p>支持本应用导出的 JSON 或 CSV。相同词条会合并，用户手动修改的释义优先保留。</p>
+            <label class="file-drop" for="importFileInput">
+              <input id="importFileInput" type="file" accept=".json,.csv,application/json,text/csv" />
+              <strong>选择 JSON / CSV 文件</strong>
+              <span>导入完成后会自动刷新词库</span>
+            </label>
+            <p class="import-status" id="importStatus" aria-live="polite"></p>
+          </section>
+
+          <section class="panel data-card wide" aria-labelledby="privacyHeading">
+            <span class="data-number">03</span>
+            <h2 id="privacyHeading">数据与密钥边界</h2>
+            <div class="privacy-list">
+              <p><strong>词库存储：</strong>IndexedDB，保存在当前浏览器和当前站点来源下。</p>
+              <p><strong>联网范围：</strong>识别时只向本站服务端发送必要的英文词条，不发送学习记录或设置。</p>
+              <p><strong>密钥位置：</strong>仅存在服务器环境变量中，浏览器无法读取，也不会写入备份文件。</p>
+            </div>
+            <button class="text-danger-button" id="deleteEverythingButton" type="button">
+              清除本机全部数据
+            </button>
+          </section>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>词迹 · 本地优先的英语抽背工具</span>
+      <span>AI 释义运行时生成 · 密钥仅保存在服务端</span>
+    </footer>
+
+    <dialog class="modal" id="editWordDialog">
+      <form method="dialog" class="modal-card" id="editWordForm">
+        <div class="modal-heading">
+          <div>
+            <p class="section-kicker">MANUAL EDIT</p>
+            <h2>修改释义</h2>
+          </div>
+          <button class="icon-button" type="button" data-close-dialog="editWordDialog" aria-label="关闭">×</button>
+        </div>
+        <input id="editWordKey" type="hidden" />
+        <div class="modal-word" id="editWordEnglish"></div>
+        <label class="field-label" for="editMeanings">中文释义</label>
+        <textarea
+          id="editMeanings"
+          rows="4"
+          placeholder="多个义项请用中文分号“；”分隔"
+          required
+        ></textarea>
+        <label class="field-label" for="editPartOfSpeech">词性</label>
+        <input id="editPartOfSpeech" type="text" maxlength="30" placeholder="例如：n. / v. / phr." />
+        <p class="field-help">保存后将标记为“用户修改”，后续自动识别不会在未确认时覆盖它。</p>
+        <div class="modal-actions">
+          <button class="button button-quiet" type="button" data-close-dialog="editWordDialog">取消</button>
+          <button class="button button-primary" id="saveWordEditButton" type="submit">保存修改</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog class="modal account-dialog" id="accountDialog">
+      <div class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <p class="section-kicker">ACCOUNT & SYNC</p>
+            <h2>账户与云同步</h2>
+          </div>
+          <button class="icon-button" type="button" data-close-dialog="accountDialog" aria-label="关闭">×</button>
+        </div>
+
+        <div id="loginPane">
+          <p class="account-intro">
+            仅允许管理员创建的指定账号登录。这里使用的是 Supabase
+            “Authentication → Users”中创建的密码，不是 supabase.com 网站登录密码，也不是数据库密码。
+          </p>
+          <form id="loginForm" class="account-form">
+            <label class="field-label" for="loginEmail">邮箱</label>
+            <input
+              id="loginEmail"
+              type="email"
+              autocomplete="username"
+              placeholder="name@example.com"
+              required
+            />
+            <label class="field-label" for="loginPassword">密码</label>
+            <input
+              id="loginPassword"
+              type="password"
+              autocomplete="current-password"
+              minlength="8"
+              placeholder="输入管理员提供的密码"
+              required
+            />
+            <p class="form-error" id="loginError" role="alert" hidden></p>
+            <button class="button button-primary full-width" id="loginButton" type="submit">
+              登录并同步
+            </button>
+          </form>
+          <p class="account-help">
+            不开放自助注册。请在 Supabase 的 Authentication → Users 中使用
+            “Add user”创建账号，并勾选 Auto Confirm User。
+          </p>
+        </div>
+
+        <div id="accountPane" hidden>
+          <div class="account-identity">
+            <span class="account-avatar" id="accountAvatar">词</span>
+            <div>
+              <strong id="accountEmail">—</strong>
+              <span id="accountSyncState">等待同步</span>
+            </div>
+          </div>
+          <div class="account-sync-card">
+            <div>
+              <strong>云端同步</strong>
+              <span id="accountSyncDetail">登录后自动同步本机与云端数据。</span>
+            </div>
+            <button class="button button-secondary button-small" id="syncNowButton" type="button">
+              立即同步
+            </button>
+          </div>
+          <form id="changePasswordForm" class="account-form compact-account-form">
+            <label class="field-label" for="newPassword">修改密码</label>
+            <div class="inline-input">
+              <input
+                id="newPassword"
+                type="password"
+                autocomplete="new-password"
+                minlength="8"
+                placeholder="至少 8 个字符"
+              />
+              <button class="button button-quiet" id="changePasswordButton" type="submit">更新密码</button>
+            </div>
+          </form>
+          <div class="account-actions">
+            <button class="button button-quiet" id="logoutButton" type="button">退出登录并清除本机缓存</button>
+          </div>
+          <p class="account-help">
+            退出前会先确认云端已经保存最新数据，避免未同步内容丢失。
+          </p>
+        </div>
+      </div>
+    </dialog>
+
+    <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+
+    <script src="./cloud-config.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,13 @@
+node_modules/
+.env
+.env.local
+.vercel/
+coverage/
+playwright-report/
+test-results/
+*.log
+cloud-site-upload.zip
+data-build/
+.pnpm-store/
+art-source/
+data/wordbooks-full/

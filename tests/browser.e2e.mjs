@@ -1,0 +1,937 @@
+import http from "node:http";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdir, readFile } from "node:fs/promises";
+import { pathToFileURL, fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const defaultPlaywright =
+  "C:/Users/Administrator/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright";
+const playwrightRoot = process.env.PLAYWRIGHT_MODULE || defaultPlaywright;
+const browserExecutable =
+  process.env.BROWSER_EXECUTABLE ||
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+let chromium;
+try {
+  ({ chromium } = await import("playwright"));
+} catch {
+  try {
+    ({ chromium } = await import(pathToFileURL(path.join(playwrightRoot, "index.mjs")).href));
+  } catch {
+    throw new Error(
+      "找不到 Playwright。请安装 playwright，或通过 PLAYWRIGHT_MODULE 指向其包目录。"
+    );
+  }
+}
+
+const WORDS = {
+  apple: { meanings: ["苹果", "苹果公司"], partOfSpeech: "n." },
+  environment: { meanings: ["环境"], partOfSpeech: "n." },
+  "take off": { meanings: ["起飞", "脱下"], partOfSpeech: "phr." },
+  "look forward to": { meanings: ["期待", "盼望"], partOfSpeech: "phr." },
+  "well-known": { meanings: ["著名的"], partOfSpeech: "adj." },
+  "don't": { meanings: ["不要"], partOfSpeech: "v." },
+  learning: { meanings: ["学习"], partOfSpeech: "n." },
+  beautiful: { meanings: ["美丽的"], partOfSpeech: "adj." },
+  computer: { meanings: ["计算机"], partOfSpeech: "n." },
+  journey: { meanings: ["旅程"], partOfSpeech: "n." },
+};
+
+function listen(server) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => resolve(server.address().port));
+  });
+}
+
+function close(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = http.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const port = server.address().port;
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+async function waitForHttp(url, child) {
+  const deadline = Date.now() + 12_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error("App server exited early");
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+    } catch {
+      // The child may still be starting.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  throw new Error("Timed out waiting for app server");
+}
+
+function listenBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+async function waitForCondition(check, message, timeoutMs = 8000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error(message);
+}
+
+let aiCalls = 0;
+const aiCallsByWord = new Map();
+const aiServer = http.createServer(async (req, res) => {
+  try {
+    const raw = await listenBody(req);
+    const body = JSON.parse(raw);
+    assert.equal(req.headers.authorization, "Bearer browser-test-secret-key");
+    const userContent = body.messages.at(-1).content;
+    const words = JSON.parse(userContent.split("\n").at(-1)).words;
+    aiCalls += 1;
+    for (const word of words) {
+      const key = word.toLowerCase();
+      aiCallsByWord.set(key, (aiCallsByWord.get(key) || 0) + 1);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const items = words.map((word) => {
+      const entry = WORDS[word.toLowerCase()];
+      return {
+        word,
+        meanings: entry?.meanings || [],
+        partOfSpeech: entry?.partOfSpeech || "",
+        recognized: Boolean(entry),
+      };
+    });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(
+      JSON.stringify({
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({ items }),
+            },
+          },
+        ],
+      })
+    );
+  } catch (error) {
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: error.message } }));
+  }
+});
+const aiPort = await listen(aiServer);
+
+const cloudUsers = new Map([
+  [
+    "owner@example.com",
+    {
+      id: "11111111-1111-4111-8111-111111111111",
+      email: "owner@example.com",
+      password: "owner-password-123",
+    },
+  ],
+  [
+    "friend@example.com",
+    {
+      id: "22222222-2222-4222-8222-222222222222",
+      email: "friend@example.com",
+      password: "friend-password-123",
+    },
+  ],
+]);
+const cloudTokens = new Map();
+const cloudRefreshTokens = new Map();
+const cloudRecords = new Map();
+let cloudTokenSequence = 0;
+
+function cloudCors(res) {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader(
+    "Access-Control-Allow-Headers",
+    "apikey, authorization, content-type, prefer"
+  );
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
+}
+
+function cloudUserFromRequest(req) {
+  const authorization = String(req.headers.authorization || "");
+  const token = authorization.replace(/^Bearer\s+/i, "");
+  return cloudUsers.get([...cloudTokens.entries()].find(([, value]) => value === token)?.[0]);
+}
+
+function issueCloudTokens(user) {
+  cloudTokenSequence += 1;
+  const accessToken = `access-${cloudTokenSequence}-${user.id}`;
+  const refreshToken = `refresh-${cloudTokenSequence}-${user.id}`;
+  cloudTokens.set(user.email, accessToken);
+  cloudRefreshTokens.set(refreshToken, user);
+  return {
+    access_token: accessToken,
+    refresh_token: refreshToken,
+    token_type: "bearer",
+    expires_in: 3600,
+    user: {
+      id: user.id,
+      email: user.email,
+    },
+  };
+}
+
+const cloudServer = http.createServer(async (req, res) => {
+  cloudCors(res);
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+  const url = new URL(req.url, "http://localhost");
+  try {
+    if (req.method === "POST" && url.pathname === "/auth/v1/token") {
+      const body = JSON.parse((await listenBody(req)) || "{}");
+      if (url.searchParams.get("grant_type") === "refresh_token") {
+        const user = cloudRefreshTokens.get(body.refresh_token);
+        if (!user) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ msg: "Invalid refresh token" }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(issueCloudTokens(user)));
+        return;
+      }
+      const user = cloudUsers.get(String(body.email || "").toLowerCase());
+      if (!user || user.password !== body.password) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ msg: "Invalid login credentials" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(issueCloudTokens(user)));
+      return;
+    }
+
+    if (url.pathname === "/auth/v1/user") {
+      const user = cloudUserFromRequest(req);
+      if (!user) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ msg: "JWT expired" }));
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ id: user.id, email: user.email }));
+      return;
+    }
+
+    if (url.pathname === "/auth/v1/logout") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    if (req.method === "POST" && url.pathname === "/functions/v1/recognize") {
+      const user = cloudUserFromRequest(req);
+      if (!user) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { code: "AUTH_REQUIRED", message: "Unauthorized" } }));
+        return;
+      }
+      const body = JSON.parse((await listenBody(req)) || "{}");
+      const words = Array.isArray(body.items) ? body.items : [];
+      aiCalls += 1;
+      for (const word of words) {
+        const key = String(word).toLowerCase();
+        aiCallsByWord.set(key, (aiCallsByWord.get(key) || 0) + 1);
+      }
+      const items = words.map((word) => {
+        const entry = WORDS[String(word).toLowerCase()];
+        return {
+          word,
+          meanings: entry?.meanings || [],
+          partOfSpeech: entry?.partOfSpeech || "",
+          recognized: Boolean(entry),
+        };
+      });
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ items, quota: { used: 1, limit: 30 } }));
+      return;
+    }
+
+    if (url.pathname.startsWith("/rest/v1/vocab_records")) {
+      const user = cloudUserFromRequest(req);
+      if (!user) {
+        res.writeHead(401, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ message: "Unauthorized" }));
+        return;
+      }
+      if (req.method === "GET") {
+        const offset = Number(url.searchParams.get("offset") || 0);
+        const limit = Number(url.searchParams.get("limit") || 500);
+        const rows = [...cloudRecords.entries()]
+          .filter(([key]) => key.startsWith(`${user.id}\u001f`))
+          .map(([, value]) => value)
+          .sort((a, b) =>
+            `${a.collection}:${a.record_key}`.localeCompare(
+              `${b.collection}:${b.record_key}`
+            )
+          )
+          .slice(offset, offset + limit);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify(rows));
+        return;
+      }
+      if (req.method === "POST") {
+        const rows = JSON.parse((await listenBody(req)) || "[]");
+        for (const row of rows) {
+          const key = `${row.user_id}\u001f${row.collection}\u001f${row.record_key}`;
+          cloudRecords.set(key, row);
+        }
+        res.writeHead(201);
+        res.end();
+        return;
+      }
+      if (req.method === "DELETE") {
+        for (const key of [...cloudRecords.keys()]) {
+          if (key.startsWith(`${user.id}\u001f`)) cloudRecords.delete(key);
+        }
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
+
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ message: "Not found" }));
+  } catch (error) {
+    res.writeHead(500, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ message: error.message }));
+  }
+});
+const cloudPort = await listen(cloudServer);
+const cloudUrl = `http://127.0.0.1:${cloudPort}`;
+
+const appPort = await freePort();
+const appServer = spawn(process.execPath, ["server.js"], {
+  cwd: rootDir,
+  env: {
+    ...process.env,
+    PORT: String(appPort),
+    AI_BASE_URL: `http://127.0.0.1:${aiPort}/v1`,
+    AI_API_KEY: "browser-test-secret-key",
+    AI_MODEL: "browser-test-model",
+    AI_TIMEOUT_MS: "10000",
+    VOCAB_ALLOW_LOCAL_CLOUD: "1",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+
+const baseUrl = `http://127.0.0.1:${appPort}`;
+const consoleErrors = [];
+let browser;
+try {
+  await waitForHttp(`${baseUrl}/api/health`, appServer);
+  browser = await chromium.launch({
+    executablePath: browserExecutable,
+    headless: true,
+  });
+  const context = await browser.newContext({
+    viewport: { width: 1360, height: 900 },
+    acceptDownloads: true,
+  });
+  await context.addInitScript(({ injectedCloudUrl }) => {
+    window.VOCAB_CLOUD_CONFIG = {
+      supabaseUrl: injectedCloudUrl,
+      supabaseAnonKey: "browser-test-anon-key",
+    };
+    window.__spoken = [];
+    window.__speechCancelCount = 0;
+    class MockUtterance {
+      constructor(text) {
+        this.text = text;
+        this.lang = "";
+        this.rate = 1;
+        this.pitch = 1;
+        this.volume = 1;
+        this.voice = null;
+      }
+    }
+    const mockVoice = {
+      name: "Browser Test English",
+      lang: "en-US",
+      voiceURI: "browser-test-en-us",
+      default: true,
+      localService: true,
+    };
+    const synth = {
+      getVoices: () => [mockVoice],
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      speak: (utterance) => {
+        window.__spoken.push({ text: utterance.text, rate: utterance.rate, lang: utterance.lang });
+      },
+      cancel: () => {
+        window.__speechCancelCount += 1;
+      },
+      pause: () => {},
+      resume: () => {},
+    };
+    Object.defineProperty(window, "SpeechSynthesisUtterance", {
+      configurable: true,
+      value: MockUtterance,
+    });
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: synth,
+    });
+  }, { injectedCloudUrl: cloudUrl });
+  await context.route("**/cloud-config.js", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: `globalThis.VOCAB_CLOUD_CONFIG = ${JSON.stringify({
+        supabaseUrl: cloudUrl,
+        supabaseAnonKey: "browser-test-anon-key",
+      })};`,
+    });
+  });
+
+  const page = await context.newPage();
+  let fullWordbookRequests = 0;
+  const requestedWordbookShards = [];
+  page.on("request", (request) => {
+    const url = request.url();
+    if (/\/data\/wordbooks\/(ielts|dse|cet4|cet6)\.json/.test(url)) {
+      fullWordbookRequests += 1;
+    }
+    const shardMatch = url.match(/\/data\/wordbooks\/shards\/([^/]+)\/(\d+)\.json/);
+    if (shardMatch) requestedWordbookShards.push(`${shardMatch[1]}:${shardMatch[2]}`);
+  });
+  page.on("pageerror", (error) => consoleErrors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    if (
+      message.type() === "error" &&
+      !message.text().startsWith("Failed to load resource:")
+    ) {
+      consoleErrors.push(`console: ${message.text()}`);
+    }
+  });
+
+  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await page.waitForFunction(
+    () => document.querySelector("#serviceStateText")?.textContent === "未登录 · 本地可用"
+  );
+  assert.equal(await page.locator("#libraryCount").textContent(), "0");
+
+  // A bilingual pair is saved locally without any AI network request.
+  const aiCallsBeforeLocalImport = aiCalls;
+  await page.locator("#singleWord").fill("Apple 苹果");
+  await page.locator("#addSingleButton").click();
+  await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "本地录入完成");
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.equal(await page.locator(".word-primary").first().textContent(), "Apple");
+  assert.match(await page.locator(".meaning-text").first().textContent(), /苹果/);
+  assert.match(await page.locator(".source-badge").first().textContent(), /本地录入/);
+  assert.match(await page.locator("#recognitionMessage").textContent(), /0 token/);
+  assert.equal(aiCalls, aiCallsBeforeLocalImport);
+  assert.equal(aiCallsByWord.get("apple") || 0, 0);
+
+  // A designated account is required by Supabase and receives the local guest data.
+  await page.locator("#accountButton").click();
+  await page.locator("#loginEmail").fill("owner@example.com");
+  await page.locator("#loginPassword").fill("owner-password-123");
+  await page.locator("#loginButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#accountEmail")?.textContent === "owner@example.com"
+  );
+  await page.waitForFunction(
+    () => document.querySelector("#serviceStateText")?.textContent === "已同步"
+  );
+  assert.ok(
+    [...cloudRecords.values()].some(
+      (record) => record.collection === "words" && record.record_key === "apple"
+    )
+  );
+  await page.locator('[data-close-dialog="accountDialog"]').click();
+  await page.locator("#checkInButton").click();
+  await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
+  assert.match(await page.locator("#checkinStreak").textContent(), /连续 1 天/);
+  await page.locator(".switch-control").click();
+  await page.waitForFunction(() => document.querySelector("#aiToggle")?.checked === true);
+  await page.waitForFunction(() =>
+    document.querySelector("#aiAccessHint")?.textContent.includes("已开启 AI")
+  );
+  assert.match(await page.locator("#aiAccessHint").textContent(), /已开启 AI/);
+  await page.waitForFunction(() => !document.querySelector("#recognizeButton")?.disabled);
+
+  // Only explicitly clicking the AI button processes English-only lines.
+  await page.locator("#bulkWords").fill(
+    [
+      "apple",
+      "environment",
+      "take off",
+      "look forward to",
+      "well-known",
+      "don't",
+      "learning",
+      "beautiful",
+      "computer",
+      "journey",
+      "  APPLE  ",
+      "",
+    ].join("\n")
+  );
+  await page.locator("#recognizeButton").click();
+  await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "识别完成");
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 10);
+  assert.equal(aiCallsByWord.get("apple") || 0, 0);
+  assert.equal(await page.locator("#libraryCount").textContent(), "10");
+
+  // IndexedDB survives a full page reload.
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 10);
+  assert.match(await page.locator("#wordTableBody").textContent(), /look forward to/);
+  await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
+
+  // Manual definitions take source priority and support multiple senses.
+  const appleRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^apple$/i }) });
+  await appleRow.locator('[data-action="edit"]').click();
+  await page.locator("#editMeanings").fill("苹果；苹果公司");
+  await page.locator("#saveWordEditButton").click();
+  await page.waitForFunction(() => !document.querySelector("#editWordDialog")?.open);
+  const updatedAppleRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^apple$/i }) });
+  await updatedAppleRow.locator(".source-badge").waitFor();
+  assert.match(await updatedAppleRow.locator(".source-badge").textContent(), /用户修改/);
+
+  await page.locator("#librarySearch").fill("环境");
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.match(await page.locator("#wordTableBody").textContent(), /environment/);
+  await page.locator("#librarySearch").fill("");
+
+  await page.locator('[data-view="study"]').click();
+
+  async function ensureStudyView() {
+    if (await page.locator("#view-study").getAttribute("hidden")) {
+      await page.locator('[data-view="study"]').click();
+    }
+  }
+
+  async function answerRound(mode, { failApple = false, expectWrongReview = false } = {}) {
+    await ensureStudyView();
+    await page.locator("#quizMode").selectOption(mode);
+    await page.locator("#quizCount").selectOption("all");
+    if (!expectWrongReview) {
+      const resultVisible = await page.locator("#roundResult").isVisible();
+      if (resultVisible) await page.locator("#restartRoundButton").click();
+      else await page.locator("#startQuizButton").click();
+    }
+    const seen = new Set();
+    let answered = 0;
+    let observedSpoken = await page.evaluate(() => window.__spoken.length);
+    while (await page.locator("#quizCard").isVisible()) {
+      const type = mode;
+      let word;
+      if (type === "en-zh") {
+        const text = await page.locator("#questionPrompt").innerText();
+        word = text.split("\n").at(-1).trim();
+      } else if (type === "audio") {
+        await page.waitForFunction(
+          (previous) => window.__spoken.length > previous,
+          observedSpoken,
+          { timeout: 5000 }
+        );
+        word = await page.evaluate(() => window.__spoken.at(-1).text);
+        observedSpoken = await page.evaluate(() => window.__spoken.length);
+      } else {
+        const chinese = await page.locator("#questionPrompt").innerText();
+        const normalized = chinese.replace(/^[a-z.]+\n/i, "").trim();
+        word = Object.keys(WORDS).find(
+          (candidate) => WORDS[candidate].meanings.join("；") === normalized
+        );
+        assert.ok(word, `No mapping for prompt: ${normalized}`);
+      }
+      const key = word.toLowerCase();
+      assert.equal(seen.has(key), false, `Question repeated in one round: ${key}`);
+      seen.add(key);
+
+      if (type === "audio" && answered === 0) {
+        const before = await page.evaluate(() => window.__spoken.length);
+        await page.locator("#playAudioButton").click();
+        await page.locator("#replayAudioButton").click();
+        const after = await page.evaluate(() => window.__spoken.length);
+        assert.equal(after, before + 2);
+        observedSpoken = after;
+        assert.ok((await page.evaluate(() => window.__speechCancelCount)) >= 2);
+      }
+
+      let answer;
+      if (type === "en-zh") {
+        if (key === "apple" && failApple) answer = "故意错误";
+        else if (key === "apple") answer = "苹果公司";
+        else answer = WORDS[key].meanings[0];
+      } else {
+        answer = key === "don't" ? "DON'T" : word;
+      }
+
+      assert.equal(await page.locator("#answerFeedback").isVisible(), false);
+      await page.locator("#answerInput").fill(answer);
+      const spokenBefore = await page.evaluate(() => window.__spoken.length);
+      await page.locator("#submitAnswerButton").click();
+      await page.locator("#answerFeedback").waitFor({ state: "visible" });
+      if (key === "apple" && failApple) {
+        assert.match(await page.locator("#feedbackTitle").textContent(), /错误/);
+      } else {
+        assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
+        const spokenAfter = await page.evaluate(() => window.__spoken.length);
+        assert.ok(spokenAfter > spokenBefore, "A correct answer should play the word");
+        if (type === "audio") observedSpoken = spokenAfter;
+      }
+      answered += 1;
+      await page.locator("#nextQuestionButton").click();
+      if (answered < 10) {
+        await page.waitForFunction(() => document.querySelector("#answerFeedback")?.hidden === true);
+      } else {
+        await page.locator("#roundResult").waitFor({ state: "visible" });
+      }
+    }
+    assert.equal(answered, 10);
+    await page.locator("#roundResult").waitFor({ state: "visible" });
+    assert.equal(await page.locator("#resultTotal").textContent(), "10");
+  }
+
+  // Mode 1: Chinese prompt -> English spelling. All ten words, no repetition.
+  await answerRound("zh-en");
+  assert.equal(await page.locator("#resultCorrect").textContent(), "10");
+  assert.equal(await page.locator("#resultWrong").textContent(), "0");
+
+  // Mode 2: English -> Chinese. One deliberately wrong answer creates a wrong list.
+  await answerRound("en-zh", { failApple: true });
+  assert.equal(await page.locator("#resultCorrect").textContent(), "9");
+  assert.equal(await page.locator("#resultWrong").textContent(), "1");
+  assert.match(await page.locator("#resultWrongList").textContent(), /apple/i);
+  await page.locator("#reviewWrongButton").click();
+  await page.locator("#quizCard").waitFor({ state: "visible" });
+  const reviewWord = (await page.locator("#questionPrompt").innerText()).split("\n").at(-1).trim();
+  assert.equal(reviewWord.toLowerCase(), "apple");
+  await page.locator("#answerInput").fill("苹果公司");
+  await page.locator("#submitAnswerButton").click();
+  await page.locator("#answerFeedback").waitFor({ state: "visible" });
+  assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
+  await page.locator("#nextQuestionButton").click();
+  await page.locator("#roundResult").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#resultTotal").textContent(), "1");
+
+  // Mode 3: Audio spelling with unlimited replay.
+  await answerRound("audio");
+  assert.equal(await page.locator("#resultCorrect").textContent(), "10");
+
+  // A second device logs into the same account and receives words, history and settings.
+  await page.locator("#accountButton").click();
+  await page.locator("#syncNowButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#serviceStateText")?.textContent === "已同步"
+  );
+  await page.locator('[data-close-dialog="accountDialog"]').click();
+  const collections = new Set(
+    [...cloudRecords.values()]
+      .filter((record) => record.user_id === cloudUsers.get("owner@example.com").id)
+      .map((record) => record.collection)
+  );
+  assert.equal(collections.has("words"), true);
+  assert.equal(collections.has("sessions"), true);
+  assert.equal(collections.has("settings"), true);
+  const syncedApple = [...cloudRecords.values()].find(
+    (record) =>
+      record.user_id === cloudUsers.get("owner@example.com").id &&
+      record.collection === "words" &&
+      record.record_key === "apple"
+  );
+  assert.equal(syncedApple.payload.wrongCount, 1);
+  assert.ok(syncedApple.payload.correctCount >= 2);
+
+  const secondContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+  });
+  await secondContext.addInitScript(({ injectedCloudUrl }) => {
+    window.VOCAB_CLOUD_CONFIG = {
+      supabaseUrl: injectedCloudUrl,
+      supabaseAnonKey: "browser-test-anon-key",
+    };
+  }, { injectedCloudUrl: cloudUrl });
+  await secondContext.route("**/cloud-config.js", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "text/javascript; charset=utf-8",
+      body: `globalThis.VOCAB_CLOUD_CONFIG = ${JSON.stringify({
+        supabaseUrl: cloudUrl,
+        supabaseAnonKey: "browser-test-anon-key",
+      })};`,
+    });
+  });
+  const secondPage = await secondContext.newPage();
+  await secondPage.goto(baseUrl, { waitUntil: "networkidle" });
+  await secondPage.locator("#accountButton").click();
+  await secondPage.locator("#loginEmail").fill("owner@example.com");
+  await secondPage.locator("#loginPassword").fill("owner-password-123");
+  await secondPage.locator("#loginButton").click();
+  await secondPage.waitForFunction(
+    () => document.querySelector("#libraryCount")?.textContent === "10"
+  );
+  await secondPage.waitForFunction(() =>
+    document.querySelector("#checkinStreak")?.textContent.includes("连续 1 天")
+  );
+  assert.equal(await secondPage.locator("#aiToggle").isChecked(), true);
+  await secondPage.locator('[data-close-dialog="accountDialog"]').click();
+  await secondPage.locator('[data-view="stats"]').click();
+  await secondPage.waitForFunction(
+    () => document.querySelectorAll("#sessionList .session-item").length === 4
+  );
+
+  // A different invited account must not receive the first user's cache or cloud rows.
+  secondPage.once("dialog", (dialog) => dialog.accept());
+  await secondPage.locator("#accountButton").click();
+  await secondPage.locator("#logoutButton").click();
+  await secondPage.waitForFunction(
+    () => document.querySelector("#libraryCount")?.textContent === "0"
+  );
+  await secondPage.locator("#loginEmail").fill("friend@example.com");
+  await secondPage.locator("#loginPassword").fill("friend-password-123");
+  await secondPage.locator("#loginButton").click();
+  await secondPage.waitForFunction(
+    () => document.querySelector("#accountEmail")?.textContent === "friend@example.com"
+  );
+  await secondPage.waitForFunction(
+    () => document.querySelector("#libraryCount")?.textContent === "0"
+  );
+  await secondContext.close();
+
+  // Offline edits remain local, then upload after reconnecting; deletion uses a tombstone.
+  await page.locator('[data-view="library"]').click();
+  await context.setOffline(true);
+  await page.locator("#singleWord").fill("offlineword 离线测试");
+  await page.locator("#addSingleButton").click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "11");
+  const offlineRecordKey = `${cloudUsers.get("owner@example.com").id}\u001fwords\u001fofflineword`;
+  assert.equal(cloudRecords.has(offlineRecordKey), false);
+  await context.setOffline(false);
+  await waitForCondition(
+    () =>
+      cloudRecords.has(offlineRecordKey) &&
+      !cloudRecords.get(offlineRecordKey).deleted_at,
+    "Offline word was not uploaded after reconnecting"
+  );
+  const offlineRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^offlineword$/i }) });
+  page.once("dialog", (dialog) => dialog.accept());
+  await offlineRow.locator('[data-action="delete"]').click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+  await page.locator("#accountButton").click();
+  await page.locator("#syncNowButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#serviceStateText")?.textContent === "已同步"
+  );
+  await page.locator('[data-close-dialog="accountDialog"]').click();
+  assert.ok(cloudRecords.get(offlineRecordKey)?.deleted_at);
+
+  // Shared wordbooks expose IELTS, DSE, CET-4, CET-6 and trending collections.
+  await page.locator('[data-view="shared"]').click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("#sharedBookTabs .shared-book-tab").length === 5
+  );
+  assert.match(await page.locator("#sharedBookTabs").textContent(), /雅思/);
+  assert.match(await page.locator("#sharedBookTabs").textContent(), /DSE/);
+  assert.match(await page.locator("#sharedBookTabs").textContent(), /CET-4/);
+  assert.match(await page.locator("#sharedBookTabs").textContent(), /CET-6/);
+  await page.locator('[data-book-id="cet4"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#sharedCount")?.textContent.includes("3849")
+  );
+  await page.waitForFunction(() =>
+    document.querySelector("#sharedPageInfo")?.textContent.includes("第 1 / 77 页")
+  );
+  assert.equal(fullWordbookRequests, 0);
+  assert.ok(requestedWordbookShards.some((item) => item === "cet4:000"));
+  await page.locator("#sharedSearch").fill("abandon");
+  await page.waitForFunction(
+    () => document.querySelectorAll("#sharedWordList .shared-word-row").length === 1
+  );
+  const sharedRowText = await page.locator("#sharedWordList .shared-word-row").innerText();
+  assert.match(sharedRowText, /近义词/);
+  assert.match(sharedRowText, /衍生词/);
+  assert.match(sharedRowText, /We had to abandon our car/);
+  assert.match(sharedRowText, /我们不得不将车弃在雪地里/);
+  await page.locator('[data-shared-key="abandon"]').click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "11");
+  await page.locator('[data-view="library"]').click();
+  const sharedRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^abandon$/i }) });
+  assert.match(await sharedRow.locator(".source-badge").textContent(), /共同词库/);
+  page.once("dialog", (dialog) => dialog.accept());
+  await sharedRow.locator('[data-action="delete"]').click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+
+  // Shared wordbooks can be used directly as quiz sources without importing thousands of rows.
+  await page.locator('[data-view="study"]').click();
+  await page.locator("#quizWordbook").selectOption("cet4");
+  await page.locator("#quizMode").selectOption("audio");
+  await page.locator("#quizCount").selectOption("10");
+  const speechBeforeSharedRound = await page.evaluate(() => window.__spoken.length);
+  await page.locator("#startQuizButton").click();
+  await page.locator("#quizCard").waitFor({ state: "visible" });
+  assert.match(await page.locator("#quizModeLabel").textContent(), /大学英语四级/);
+  await page.waitForFunction(
+    (previous) => window.__spoken.length > previous,
+    speechBeforeSharedRound
+  );
+  const sharedQuizWord = await page.evaluate(() => window.__spoken.at(-1).text);
+  await page.locator("#answerInput").fill(sharedQuizWord);
+  await page.locator("#submitAnswerButton").click();
+  await page.locator("#answerFeedback").waitFor({ state: "visible" });
+  assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#endRoundButton").click();
+  await page.locator("#roundResult").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#resultTotal").textContent(), "1");
+
+  // The already loaded shard is reused from IndexedDB after reload; no full book is fetched.
+  requestedWordbookShards.length = 0;
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator('[data-view="shared"]').click();
+  await page.locator('[data-book-id="cet4"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#sharedPageInfo")?.textContent.includes("第 1 / 77 页")
+  );
+  assert.equal(requestedWordbookShards.includes("cet4:000"), false);
+  assert.equal(fullWordbookRequests, 0);
+  await page.locator('[data-view="study"]').click();
+  await page.locator("#quizWordbook").selectOption("cet4");
+  await page.locator("#quizCount").selectOption("10");
+  await page.locator("#startQuizButton").click();
+  await page.locator("#quizCard").waitFor({ state: "visible" });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#endRoundButton").click();
+
+  // A failed AI request yields a visible, recoverable state instead of crashing.
+  await page.locator('[data-view="library"]').click();
+  await page.route("**/functions/v1/recognize", async (route) => {
+    await route.fulfill({
+      status: 502,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "AI_PROVIDER_ERROR", message: "模拟联网识别失败", retryable: true },
+      }),
+    });
+  });
+  await page.locator("#singleWord").fill("networkfailure");
+  await page.locator("#recognizeButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#recognitionTitle")?.textContent === "识别部分完成",
+    { timeout: 15_000 }
+  );
+  assert.match(await page.locator("#failureList").textContent(), /networkfailure/);
+  assert.match(await page.locator("#failureList").textContent(), /模拟联网识别失败/);
+  await page.unroute("**/functions/v1/recognize");
+
+  // JSON/CSV export, double-confirmed deletion and JSON restore.
+  await page.locator('[data-view="data"]').click();
+  const jsonDownloadPromise = page.waitForEvent("download");
+  await page.locator("#exportJsonButton").click();
+  const jsonDownload = await jsonDownloadPromise;
+  const jsonPath = await jsonDownload.path();
+  const jsonText = await readFile(jsonPath, "utf8");
+  assert.equal(jsonText.includes("browser-test-secret-key"), false);
+  assert.equal(JSON.parse(jsonText).words.length, 10);
+
+  const csvDownloadPromise = page.waitForEvent("download");
+  await page.locator("#exportCsvButton").click();
+  const csvDownload = await csvDownloadPromise;
+  const csvText = await readFile(await csvDownload.path(), "utf8");
+  assert.match(csvText, /^\uFEFF?word,meanings,partOfSpeech/);
+
+  const dialogHandler = async (dialog) => {
+    if (dialog.type() === "prompt") await dialog.accept("删除全部");
+    else await dialog.accept();
+  };
+  page.on("dialog", dialogHandler);
+  await page.locator("#deleteEverythingButton").click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "0");
+  page.off("dialog", dialogHandler);
+
+  await page.locator("#importFileInput").setInputFiles(jsonPath);
+  await page.waitForFunction(() =>
+    document.querySelector("#importStatus")?.textContent.includes("导入完成")
+  );
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+
+  await page.locator('[data-view="library"]').click();
+  await page.waitForTimeout(150);
+  await mkdir(path.join(rootDir, "test-results"), { recursive: true });
+  await page.screenshot({
+    path: path.join(rootDir, "test-results", "desktop-library.png"),
+    fullPage: true,
+  });
+
+  // Mobile layout remains operable without a page-level horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('[data-view="library"]').click();
+  await page.waitForTimeout(150);
+  await page.screenshot({
+    path: path.join(rootDir, "test-results", "mobile-library.png"),
+    fullPage: true,
+  });
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(overflow <= 1, `Mobile horizontal overflow: ${overflow}px`);
+  assert.equal(await page.locator("#recognizeButton").isVisible(), true);
+
+  const apiKeyExposed = consoleErrors.some((error) => error.includes("browser-test-secret-key"));
+  assert.equal(apiKeyExposed, false);
+  assert.deepEqual(consoleErrors, []);
+  console.log(
+    JSON.stringify(
+      {
+        browser: "Edge headless",
+        aiCalls,
+        uniqueWordsRequested: [...aiCallsByWord.keys()].length,
+        appleRequests: aiCallsByWord.get("apple") || 0,
+        consoleErrors,
+        mobileOverflow: overflow,
+        testedModes: ["zh-en", "en-zh", "audio", "wrong-review"],
+        sharedWordbooks: ["IELTS", "DSE", "CET-4", "CET-6", "trending"],
+        aiToggleSyncedAcrossDevices: true,
+        sharedQuizSource: "CET-4",
+      },
+      null,
+      2
+    )
+  );
+} catch (error) {
+  console.error(JSON.stringify({ failure: error.message, consoleErrors }, null, 2));
+  throw error;
+} finally {
+  if (browser) await browser.close();
+  if (appServer.exitCode === null) appServer.kill();
+  await close(cloudServer);
+  await close(aiServer);
+}

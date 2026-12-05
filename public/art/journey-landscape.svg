@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" role="img" aria-label="雾色山谷与湖泊的原创插画">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#101f1c"/>
+      <stop offset="0.46" stop-color="#345c50"/>
+      <stop offset="1" stop-color="#d4dec4"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#f2f0c8" stop-opacity=".96"/>
+      <stop offset=".36" stop-color="#dce7a5" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#dce7a5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="farMountain" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#75978a"/>
+      <stop offset="1" stop-color="#486b60"/>
+    </linearGradient>
+    <linearGradient id="nearMountain" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#203f38"/>
+      <stop offset="1" stop-color="#102823"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#668a7c"/>
+      <stop offset=".28" stop-color="#365a50"/>
+      <stop offset="1" stop-color="#122c27"/>
+    </linearGradient>
+    <filter id="blur30">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+    <filter id="grain">
+      <feTurbulence baseFrequency=".85" numOctaves="3" seed="8" type="fractalNoise"/>
+      <feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 .12 0"/>
+    </filter>
+    <clipPath id="frame">
+      <rect width="1600" height="900" rx="54"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect width="1600" height="900" fill="url(#sky)"/>
+    <circle cx="1140" cy="220" r="330" fill="url(#sun)"/>
+    <circle cx="1140" cy="220" r="72" fill="#f4f1ce" opacity=".9"/>
+    <g opacity=".34" fill="#f4f1dc" filter="url(#blur30)">
+      <ellipse cx="420" cy="190" rx="230" ry="33"/>
+      <ellipse cx="760" cy="130" rx="170" ry="24"/>
+      <ellipse cx="1370" cy="340" rx="260" ry="34"/>
+    </g>
+    <path d="M0 500 170 375 295 430 455 290 610 430 770 335 960 470 1130 350 1350 462 1600 330V620H0Z" fill="url(#farMountain)" opacity=".68"/>
+    <path d="M0 560 180 430 330 505 475 360 660 535 820 410 1010 555 1200 420 1400 545 1600 450V740H0Z" fill="#2c5047" opacity=".9"/>
+    <path d="M0 620 190 500 360 590 560 450 760 604 940 505 1160 640 1340 520 1600 620V900H0Z" fill="url(#nearMountain)"/>
+    <path d="M0 680 230 590 430 665 640 570 860 676 1080 600 1290 692 1470 590 1600 650V900H0Z" fill="#102b25"/>
+    <rect y="625" width="1600" height="275" fill="url(#water)"/>
+    <g opacity=".32" stroke="#d9e6c8" stroke-width="3" stroke-linecap="round">
+      <path d="M770 690h430"/>
+      <path d="M880 726h270"/>
+      <path d="M640 760h330"/>
+      <path d="M1040 788h220"/>
+      <path d="M780 830h390"/>
+    </g>
+    <g fill="#d7ec8a" opacity=".7">
+      <path d="M244 760c15-68 36-116 62-154-4 54-15 106-34 157Z"/>
+      <path d="M283 752c35-47 70-76 107-96-24 43-51 77-82 106Z"/>
+      <path d="M1334 754c-13-58-29-100-49-132 3 47 12 92 28 137Z"/>
+      <path d="M1298 758c-28-39-56-66-89-84 20 37 43 67 70 91Z"/>
+    </g>
+    <g fill="none" stroke="#d7ec8a" stroke-width="4" stroke-linecap="round" opacity=".8">
+      <path d="M1065 250c18-14 36-14 54 0"/>
+      <path d="M1122 207c14-10 28-10 42 0"/>
+      <path d="M1014 292c11-9 22-9 33 0"/>
+    </g>
+    <rect width="1600" height="900" filter="url(#grain)" opacity=".22"/>
+  </g>
+</svg>

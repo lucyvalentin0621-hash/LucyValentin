@@ -1,0 +1,707 @@
+import * as db from "./db.js";
+
+const SESSION_STORAGE_KEY = "vocab-trail-cloud-session-v1";
+const SYNC_DELAY_MS = 1400;
+const POLL_INTERVAL_MS = 30_000;
+const PAGE_SIZE = 500;
+const UPSERT_SIZE = 100;
+
+function safeJson(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+function recordId(collection, key) {
+  return `${collection}\u001f${key}`;
+}
+
+function errorMessage(payload, fallback) {
+  return (
+    payload?.msg ||
+    payload?.message ||
+    payload?.error_description ||
+    payload?.error ||
+    fallback
+  );
+}
+
+function unsafeBrowserKey(key) {
+  const value = String(key || "").trim();
+  if (!value) return "";
+  if (/^sb_secret_/i.test(value)) {
+    return "检测到 Supabase secret key。请改用 publishable/anon key。";
+  }
+  if (value.startsWith("eyJ")) {
+    const payloadPart = value.split(".")[1];
+    if (payloadPart) {
+      try {
+        const normalized = payloadPart.replaceAll("-", "+").replaceAll("_", "/");
+        const payload = JSON.parse(atob(normalized));
+        if (payload.role === "service_role") {
+          return "检测到 service_role key，禁止在浏览器中使用。";
+        }
+      } catch {
+        // Invalid legacy JWT will be rejected by Supabase itself.
+      }
+    }
+  }
+  return "";
+}
+
+export class CloudService {
+  constructor(config = globalThis.VOCAB_CLOUD_CONFIG || {}) {
+    this.config = {
+      supabaseUrl: String(config.supabaseUrl || "").replace(/\/+$/, ""),
+      supabaseAnonKey: String(config.supabaseAnonKey || ""),
+    };
+    this.configError = unsafeBrowserKey(this.config.supabaseAnonKey);
+    this.session = this.loadSession();
+    this.user = this.session?.user || null;
+    this.status = "guest";
+    this.error = "";
+    this.lastSyncAt = 0;
+    this.listeners = new Set();
+    this.syncPromise = null;
+    this.syncTimer = null;
+    this.pollTimer = null;
+    this.applyingRemote = false;
+    this.initialized = false;
+  }
+
+  get configured() {
+    return Boolean(
+      !this.configError &&
+      /^https?:\/\/[^/]+/i.test(this.config.supabaseUrl) &&
+        this.config.supabaseAnonKey
+    );
+  }
+
+  get signedIn() {
+    return Boolean(this.user && this.session?.access_token);
+  }
+
+  getState() {
+    return {
+      configured: this.configured,
+      configError: this.configError,
+      signedIn: this.signedIn,
+      user: this.user
+        ? {
+            id: this.user.id,
+            email: this.user.email,
+          }
+        : null,
+      status: this.status,
+      error: this.error,
+      lastSyncAt: this.lastSyncAt,
+      syncing: Boolean(this.syncPromise),
+    };
+  }
+
+  subscribe(listener) {
+    this.listeners.add(listener);
+    listener(this.getState());
+    return () => this.listeners.delete(listener);
+  }
+
+  emit() {
+    const next = this.getState();
+    for (const listener of this.listeners) listener(next);
+  }
+
+  setStatus(status, error = "") {
+    this.status = status;
+    this.error = error;
+    this.emit();
+  }
+
+  loadSession() {
+    try {
+      return safeJson(globalThis.localStorage?.getItem(SESSION_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  }
+
+  saveSession(session) {
+    this.session = session;
+    this.user = session?.user || null;
+    try {
+      if (session) {
+        localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+      } else {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+      }
+    } catch {
+      throw new Error("浏览器禁止保存登录状态，请检查隐私设置。");
+    }
+  }
+
+  authHeaders(accessToken = null) {
+    const headers = {
+      apikey: this.config.supabaseAnonKey,
+      "Content-Type": "application/json",
+    };
+    if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+    return headers;
+  }
+
+  async request(url, options = {}, timeoutMs = 20_000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        ...options,
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (error.name === "AbortError") {
+        throw new Error("连接云端超时，请稍后重试。");
+      }
+      throw new Error("无法连接云端，请检查网络。");
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async signIn(email, password) {
+    if (!this.configured) {
+      throw new Error("云同步尚未配置，请先填写 Supabase 项目地址和公开密钥。");
+    }
+    const normalizedEmail = String(email || "").trim().toLowerCase();
+    if (!normalizedEmail || !String(password || "")) {
+      throw new Error("请输入邮箱和密码。");
+    }
+    this.setStatus("syncing");
+    const response = await this.request(
+      `${this.config.supabaseUrl}/auth/v1/token?grant_type=password`,
+      {
+        method: "POST",
+        headers: this.authHeaders(),
+        body: JSON.stringify({
+          email: normalizedEmail,
+          password,
+        }),
+      }
+    );
+    const data = safeJson(await response.text());
+    if (!response.ok || !data?.access_token || !data?.user?.id) {
+      throw new Error(
+        errorMessage(
+          data,
+          response.status === 400
+            ? "邮箱或密码错误，或账号尚未被管理员创建。"
+            : "登录失败，请稍后重试。"
+        )
+      );
+    }
+
+    const previousOwner = await db.getSetting("cloudOwnerId", null);
+    if (previousOwner && previousOwner !== data.user.id) {
+      await db.deleteAllUserData();
+    }
+
+    this.saveSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token,
+      token_type: data.token_type || "bearer",
+      expires_at: Date.now() + Math.max(30, Number(data.expires_in || 3600)) * 1000,
+      user: data.user,
+    });
+    await db.setSetting("cloudOwnerId", data.user.id, { silent: true });
+    this.setStatus("syncing");
+    try {
+      await this.syncNow({ reason: "login" });
+    } catch (error) {
+      this.setStatus("error", error.message);
+      throw error;
+    }
+    return this.getState();
+  }
+
+  async refreshSession() {
+    if (!this.session?.refresh_token) throw new Error("登录已过期，请重新登录。");
+    const response = await this.request(
+      `${this.config.supabaseUrl}/auth/v1/token?grant_type=refresh_token`,
+      {
+        method: "POST",
+        headers: this.authHeaders(),
+        body: JSON.stringify({ refresh_token: this.session.refresh_token }),
+      }
+    );
+    const data = safeJson(await response.text());
+    if (!response.ok || !data?.access_token) {
+      this.saveSession(null);
+      throw new Error("登录已过期，请重新登录。");
+    }
+    this.saveSession({
+      access_token: data.access_token,
+      refresh_token: data.refresh_token || this.session.refresh_token,
+      token_type: data.token_type || "bearer",
+      expires_at: Date.now() + Math.max(30, Number(data.expires_in || 3600)) * 1000,
+      user: data.user || this.session.user,
+    });
+    return this.session.access_token;
+  }
+
+  async accessToken() {
+    if (!this.session) throw new Error("请先登录。");
+    if (Number(this.session.expires_at || 0) > Date.now() + 60_000) {
+      return this.session.access_token;
+    }
+    return this.refreshSession();
+  }
+
+  async authRest(path, options = {}, retry = true) {
+    const token = await this.accessToken();
+    const response = await this.request(`${this.config.supabaseUrl}${path}`, {
+      ...options,
+      headers: {
+        ...this.authHeaders(token),
+        ...(options.headers || {}),
+      },
+    });
+    if (response.status === 401 && retry) {
+      await this.refreshSession();
+      return this.authRest(path, options, false);
+    }
+    return response;
+  }
+
+  async verifySession() {
+    if (!this.session) return false;
+    const token = await this.accessToken();
+    const response = await this.request(`${this.config.supabaseUrl}/auth/v1/user`, {
+      headers: this.authHeaders(token),
+    });
+    if (response.status === 401 || response.status === 403) return false;
+    if (!response.ok) {
+      throw new Error(`无法验证登录状态（HTTP ${response.status}）。`);
+    }
+    const user = safeJson(await response.text());
+    if (!user?.id) return false;
+    this.saveSession({ ...this.session, user });
+    return true;
+  }
+
+  async signOut() {
+    if (!this.user) return;
+    if (!navigator.onLine) {
+      throw new Error("当前离线，无法确认数据已同步。请联网同步后再退出。");
+    }
+    await this.syncNow({ reason: "logout", force: true });
+    try {
+      const token = await this.accessToken();
+      await this.request(`${this.config.supabaseUrl}/auth/v1/logout?scope=local`, {
+        method: "POST",
+        headers: this.authHeaders(token),
+      });
+    } catch {
+      // Local logout and cache removal still proceed after a successful sync.
+    }
+    this.saveSession(null);
+    await db.deleteAllUserData();
+    this.lastSyncAt = 0;
+    this.setStatus("guest");
+  }
+
+  async changePassword(password) {
+    if (!this.signedIn) throw new Error("请先登录。");
+    if (String(password || "").length < 8) {
+      throw new Error("新密码至少需要 8 个字符。");
+    }
+    const token = await this.accessToken();
+    const response = await this.request(`${this.config.supabaseUrl}/auth/v1/user`, {
+      method: "PUT",
+      headers: this.authHeaders(token),
+      body: JSON.stringify({ password }),
+    });
+    if (!response.ok) {
+      const data = safeJson(await response.text());
+      throw new Error(errorMessage(data, "修改密码失败。"));
+    }
+  }
+
+  async recognizeWords(words) {
+    if (!this.signedIn) throw new Error("登录后才能使用 AI 辅助释义。");
+    const response = await this.authRest("/functions/v1/recognize", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items: words }),
+    });
+    const data = safeJson(await response.text());
+    if (!response.ok) {
+      const error = new Error(
+        errorMessage(
+          data?.error || data,
+          response.status === 429
+            ? "今天的 AI 使用额度已用完。"
+            : `AI 请求失败（HTTP ${response.status}）。`
+        )
+      );
+      error.code = data?.error?.code || "AI_REQUEST_FAILED";
+      error.status = response.status;
+      error.retryable = ![400, 401, 403, 429].includes(response.status);
+      throw error;
+    }
+    if (!Array.isArray(data?.items)) {
+      throw new Error("AI 服务返回的数据格式错误。");
+    }
+    return data;
+  }
+
+  async initialize() {
+    if (this.initialized) return;
+    this.initialized = true;
+    if (!this.configured) {
+      this.setStatus("unconfigured", this.configError);
+      return;
+    }
+
+    globalThis.addEventListener?.("vocab-data-changed", () => {
+      if (!this.applyingRemote && this.signedIn) this.scheduleSync();
+    });
+    globalThis.addEventListener?.("online", () => {
+      if (this.signedIn) this.syncNow({ reason: "online" }).catch(() => {});
+    });
+    globalThis.addEventListener?.("offline", () => {
+      if (this.signedIn) this.setStatus("offline");
+    });
+    document.addEventListener?.("visibilitychange", () => {
+      if (
+        document.visibilityState === "visible" &&
+        this.signedIn &&
+        Date.now() - this.lastSyncAt > POLL_INTERVAL_MS
+      ) {
+        this.syncNow({ reason: "visible" }).catch(() => {});
+      }
+    });
+    this.pollTimer = setInterval(() => {
+      if (this.signedIn && navigator.onLine && document.visibilityState === "visible") {
+        this.syncNow({ reason: "poll" }).catch(() => {});
+      }
+    }, POLL_INTERVAL_MS);
+
+    if (!this.session) {
+      this.setStatus("guest");
+      return;
+    }
+
+    try {
+      const valid = await this.verifySession();
+      if (!valid) {
+        this.saveSession(null);
+        if (await db.getSetting("cloudOwnerId", null)) {
+          await db.deleteAllUserData();
+        }
+        this.setStatus("guest");
+        return;
+      }
+      const owner = await db.getSetting("cloudOwnerId", null);
+      if (owner && owner !== this.user.id) {
+        this.saveSession(null);
+        await db.deleteAllUserData();
+        this.setStatus("guest");
+        return;
+      }
+      await db.setSetting("cloudOwnerId", this.user.id, { silent: true });
+      await this.syncNow({ reason: "startup" });
+    } catch (error) {
+      this.setStatus(navigator.onLine ? "error" : "offline", error.message);
+    }
+  }
+
+  scheduleSync() {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = setTimeout(() => {
+      this.syncNow({ reason: "local-change" }).catch(() => {});
+    }, SYNC_DELAY_MS);
+  }
+
+  async syncNow({ reason = "manual", force = false } = {}) {
+    if (!this.configured) throw new Error("云同步尚未配置。");
+    if (!this.signedIn) throw new Error("请先登录。");
+    if (!navigator.onLine) {
+      this.setStatus("offline");
+      throw new Error("当前离线，修改会保留在本机，联网后自动同步。");
+    }
+    if (this.syncPromise && !force) return this.syncPromise;
+    if (this.syncPromise) await this.syncPromise.catch(() => {});
+
+    this.syncPromise = this.performSync(reason);
+    try {
+      return await this.syncPromise;
+    } finally {
+      this.syncPromise = null;
+    }
+  }
+
+  async buildLocalMaps() {
+    await db.ensureSessionSyncIds();
+    const [words, sessions, settings, tombstones] = await Promise.all([
+      db.getAllWords(),
+      db.getAllSessions(1000),
+      db.getSettingRecord("userSettings"),
+      db.getAllTombstones(),
+    ]);
+    const records = new Map();
+    const localTombstones = new Map();
+
+    for (const word of words) {
+      const key = String(word.key);
+      records.set(recordId("words", key), {
+        collection: "words",
+        record_key: key,
+        payload: word,
+        updated_at: Number(word.updatedAt || word.createdAt || Date.now()),
+        deleted_at: null,
+      });
+    }
+    for (const session of sessions) {
+      const key = String(session.syncId);
+      const { id: _localId, ...sessionPayload } = session;
+      records.set(recordId("sessions", key), {
+        collection: "sessions",
+        record_key: key,
+        payload: { ...sessionPayload, syncId: key },
+        updated_at: Number(session.completedAt || Date.now()),
+        deleted_at: null,
+      });
+    }
+    if (settings?.value) {
+      records.set(recordId("settings", "userSettings"), {
+        collection: "settings",
+        record_key: "userSettings",
+        payload: settings.value,
+        updated_at: Number(settings.updatedAt || Date.now()),
+        deleted_at: null,
+      });
+    }
+    for (const tombstone of tombstones) {
+      localTombstones.set(recordId(tombstone.collection, tombstone.recordKey), {
+        collection: tombstone.collection,
+        record_key: String(tombstone.recordKey),
+        payload: null,
+        updated_at: Number(tombstone.deletedAt || Date.now()),
+        deleted_at: Number(tombstone.deletedAt || Date.now()),
+      });
+    }
+    return { records, localTombstones };
+  }
+
+  async fetchRemoteRecords() {
+    const rows = [];
+    let offset = 0;
+    while (true) {
+      const response = await this.authRest(
+        `/rest/v1/vocab_records?select=collection,record_key,payload,updated_at,deleted_at&order=collection.asc,record_key.asc&limit=${PAGE_SIZE}&offset=${offset}`
+      );
+      if (!response.ok) {
+        const data = safeJson(await response.text());
+        throw new Error(errorMessage(data, `读取云端数据失败（HTTP ${response.status}）。`));
+      }
+      const page = await response.json();
+      if (!Array.isArray(page)) throw new Error("云端返回的数据格式错误。");
+      rows.push(...page);
+      if (page.length < PAGE_SIZE) break;
+      offset += page.length;
+    }
+    return rows;
+  }
+
+  async applyRemoteRecord(remote) {
+    if (remote.collection === "words") {
+      if (remote.deleted_at) {
+        await db.deleteWord(remote.record_key, {
+          tombstone: false,
+          silent: true,
+        });
+      } else if (remote.payload) {
+        await db.putWord(
+          {
+            ...remote.payload,
+            key: remote.record_key,
+            updatedAt: Number(remote.updated_at),
+          },
+          { silent: true }
+        );
+      }
+      return;
+    }
+    if (remote.collection === "sessions") {
+      if (remote.deleted_at) {
+        await db.deleteSessionBySyncId(remote.record_key, { silent: true });
+      } else if (remote.payload) {
+        const sessions = await db.getAllSessions(1000);
+        if (!sessions.some((session) => session.syncId === remote.record_key)) {
+          const { id: _localId, ...sessionPayload } = remote.payload;
+          await db.addSession(
+            {
+              ...sessionPayload,
+              syncId: remote.record_key,
+              completedAt: Number(remote.updated_at),
+            },
+            20,
+            { silent: true }
+          );
+        }
+      }
+      return;
+    }
+    if (remote.collection === "settings" && remote.record_key === "userSettings") {
+      await db.setSetting(
+        "userSettings",
+        remote.deleted_at ? null : remote.payload,
+        {
+          updatedAt: Number(remote.updated_at),
+          silent: true,
+        }
+      );
+    }
+  }
+
+  async uploadRecords(records) {
+    for (let index = 0; index < records.length; index += UPSERT_SIZE) {
+      const chunk = records.slice(index, index + UPSERT_SIZE);
+      const response = await this.authRest(
+        "/rest/v1/vocab_records?on_conflict=user_id,collection,record_key",
+        {
+          method: "POST",
+          headers: {
+            Prefer: "resolution=merge-duplicates,return=minimal",
+          },
+          body: JSON.stringify(
+            chunk.map((record) => ({
+              user_id: this.user.id,
+              collection: record.collection,
+              record_key: record.record_key,
+              payload: record.payload,
+              updated_at: record.updated_at,
+              deleted_at: record.deleted_at,
+            }))
+          ),
+        }
+      );
+      if (!response.ok) {
+        const data = safeJson(await response.text());
+        throw new Error(errorMessage(data, `上传云端数据失败（HTTP ${response.status}）。`));
+      }
+    }
+  }
+
+  async performSync(reason) {
+    this.setStatus("syncing");
+    try {
+      const owner = await db.getSetting("cloudOwnerId", null);
+      if (owner && owner !== this.user.id) {
+        throw new Error("本机缓存属于其他账户，请先重新登录。");
+      }
+      await db.setSetting("cloudOwnerId", this.user.id, { silent: true });
+      const [{ records, localTombstones }, remoteRows] = await Promise.all([
+        this.buildLocalMaps(),
+        this.fetchRemoteRecords(),
+      ]);
+      const remoteMap = new Map(
+        remoteRows.map((row) => [recordId(row.collection, row.record_key), row])
+      );
+      const recordsToUpload = [];
+      const obsoleteTombstoneIds = [];
+      let appliedRemote = false;
+      const allIds = new Set([
+        ...records.keys(),
+        ...localTombstones.keys(),
+        ...remoteMap.keys(),
+      ]);
+
+      for (const id of allIds) {
+        const localRecord = records.get(id);
+        const localTombstone = localTombstones.get(id);
+        const remote = remoteMap.get(id);
+        const localActiveTime = Number(localRecord?.updated_at || 0);
+        const localDeletedTime = Number(localTombstone?.updated_at || 0);
+        const localWinner =
+          localDeletedTime > localActiveTime
+            ? localTombstone
+            : localRecord || localTombstone || null;
+        const localTime = Number(localWinner?.updated_at || 0);
+        const remoteTime = Number(
+          remote?.deleted_at || remote?.updated_at || 0
+        );
+
+        if (remote && remoteTime > localTime) {
+          this.applyingRemote = true;
+          try {
+            await this.applyRemoteRecord(remote);
+            appliedRemote = true;
+          } finally {
+            this.applyingRemote = false;
+          }
+          if (
+            localTombstone &&
+            localTombstone.updated_at > Number(remote.deleted_at || 0)
+          ) {
+            recordsToUpload.push(localTombstone);
+          } else if (localTombstone) {
+            obsoleteTombstoneIds.push(localTombstone.collection + ":" + localTombstone.record_key);
+          }
+          continue;
+        }
+
+        if (localWinner && localTime > remoteTime) {
+          recordsToUpload.push(localWinner);
+          if (localRecord && localTombstone && localActiveTime >= localDeletedTime) {
+            obsoleteTombstoneIds.push(
+              localTombstone.collection + ":" + localTombstone.record_key
+            );
+          }
+          continue;
+        }
+
+        if (!remote && localWinner) recordsToUpload.push(localWinner);
+      }
+
+      if (recordsToUpload.length) await this.uploadRecords(recordsToUpload);
+      for (const id of new Set(obsoleteTombstoneIds)) {
+        await db.deleteTombstone(id);
+      }
+      this.lastSyncAt = Date.now();
+      await db.setSetting("lastCloudSyncAt", this.lastSyncAt, { silent: true });
+      this.setStatus("synced");
+      if (appliedRemote) {
+        globalThis.dispatchEvent?.(
+          new CustomEvent("vocab-cloud-applied", {
+            detail: { reason },
+          })
+        );
+      }
+      return {
+        uploaded: recordsToUpload.length,
+        downloaded: appliedRemote ? 1 : 0,
+      };
+    } catch (error) {
+      this.setStatus(navigator.onLine ? "error" : "offline", error.message);
+      throw error;
+    }
+  }
+
+  async deleteAllCloudData() {
+    if (!this.signedIn) return;
+    const response = await this.authRest(
+      `/rest/v1/vocab_records?user_id=eq.${encodeURIComponent(this.user.id)}`,
+      { method: "DELETE" }
+    );
+    if (!response.ok) {
+      const data = safeJson(await response.text());
+      throw new Error(errorMessage(data, "删除云端数据失败。"));
+    }
+    await db.clearTombstones();
+    this.lastSyncAt = Date.now();
+    this.setStatus("synced");
+  }
+}
