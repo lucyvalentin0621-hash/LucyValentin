@@ -760,16 +760,16 @@ function renderServiceState() {
   );
   if (!cloud.configured) {
     elements.serviceState.classList.add("is-local");
-    elements.serviceStateText.textContent = "纯本地模式";
+    elements.serviceStateText.textContent = "本地";
   } else if (cloud.status === "syncing") {
     elements.serviceState.classList.add("is-syncing");
-    elements.serviceStateText.textContent = "正在同步";
+    elements.serviceStateText.textContent = "同步中";
   } else if (cloud.status === "error") {
     elements.serviceState.classList.add("is-error");
     elements.serviceStateText.textContent = "同步失败";
   } else if (cloud.status === "offline") {
     elements.serviceState.classList.add("is-local");
-    elements.serviceStateText.textContent = "离线 · 本机可用";
+    elements.serviceStateText.textContent = "离线";
   } else if (cloud.signedIn && cloud.status === "synced") {
     elements.serviceState.classList.add("is-online");
     elements.serviceStateText.textContent = "已同步";
@@ -778,7 +778,7 @@ function renderServiceState() {
     elements.serviceStateText.textContent = "等待同步";
   } else {
     elements.serviceState.classList.add("is-local");
-    elements.serviceStateText.textContent = "未登录 · 本地可用";
+    elements.serviceStateText.textContent = "本地";
   }
 }
 
@@ -789,7 +789,7 @@ function renderCloudState(cloud) {
     elements.cloudSetupText.textContent = cloud.configError;
   } else {
     elements.cloudSetupText.textContent =
-      "当前词库只保存在这台设备。管理员完成 Supabase 配置后即可登录并在电脑、手机间同步。";
+      "数据仅保存在本机";
   }
   elements.accountButton.textContent = cloud.signedIn ? "账户" : "登录";
   elements.loginPane.hidden = cloud.signedIn;
@@ -817,13 +817,13 @@ function renderCloudState(cloud) {
   };
   elements.accountSyncState.textContent = statusLabels[cloud.status] || "等待同步";
   if (cloud.syncing) {
-    elements.accountSyncDetail.textContent = "正在合并本机与云端数据…";
+    elements.accountSyncDetail.textContent = "同步中…";
   } else if (cloud.error) {
     elements.accountSyncDetail.textContent = cloud.error;
   } else if (cloud.lastSyncAt) {
-    elements.accountSyncDetail.textContent = `最近同步：${formatDate(cloud.lastSyncAt)}。修改会在联网后自动同步。`;
+    elements.accountSyncDetail.textContent = `同步：${formatDate(cloud.lastSyncAt)}`;
   } else {
-    elements.accountSyncDetail.textContent = "词库、学习记录、错题和设置会自动同步。";
+    elements.accountSyncDetail.textContent = "自动同步";
   }
   updateAIAccessUI();
 }
@@ -834,23 +834,23 @@ function updateAIAccessUI() {
   elements.aiToggle.disabled = !canToggle;
   elements.aiToggle.checked = canToggle && state.settings.aiEnabled === true;
   if (!cloud.configured) {
-    elements.aiAccessHint.textContent = "AI 服务尚未配置；本地录入和共同词库仍可使用。";
+    elements.aiAccessHint.textContent = "不可用";
   } else if (!cloud.signedIn) {
-    elements.aiAccessHint.textContent = "登录指定账号后才能开启 AI；密钥不会显示在网页中。";
+    elements.aiAccessHint.textContent = "登录后可用";
   } else if (state.settings.aiEnabled) {
-    elements.aiAccessHint.textContent = "当前账号已开启 AI，服务端密钥隐藏，受每日额度保护。";
+    elements.aiAccessHint.textContent = "已开启";
   } else {
-    elements.aiAccessHint.textContent = "当前账号已登录，可按需开启 AI；关闭后不会产生 AI 调用。";
+    elements.aiAccessHint.textContent = "已关闭";
   }
   elements.recognizeButton.disabled =
     state.recognizing ||
     !cloud.signedIn ||
     !state.settings.aiEnabled;
   elements.recognizeButton.title = !cloud.signedIn
-    ? "请先登录指定账号"
+    ? "请先登录"
     : !state.settings.aiEnabled
-      ? "请先开启 AI 辅助释义"
-      : "使用服务端 AI 识别纯英文内容";
+      ? "请先开启 AI"
+      : "AI 识别英文";
 }
 
 async function reloadAfterCloudChange() {
@@ -1026,8 +1026,8 @@ function setRecognitionBusy(busy) {
   elements.localImportButton.disabled = busy;
   elements.retryFailedButton.disabled = busy;
   elements.recognizeButton.querySelector("span").textContent = busy
-    ? "正在联网识别…"
-    : "AI 识别纯英文（可能消耗 token）";
+    ? "识别中…"
+    : "AI 识别";
   updateAIAccessUI();
 }
 
@@ -1049,22 +1049,22 @@ function updateRecognitionPanel(run = state.recognition) {
     elements.recognitionTitle.textContent = "正在识别";
     elements.recognitionMessage.textContent =
       completed < run.total
-        ? `正在识别第 ${completed + 1} / ${run.total} 个单词。已使用本地缓存的词条不会重复请求 AI。`
-        : "正在整理识别结果…";
+        ? `识别 ${completed + 1} / ${run.total}`
+        : "正在完成…";
   } else if (run.failures.length) {
     elements.recognitionTitle.textContent = "识别部分完成";
-    elements.recognitionMessage.textContent = `完成 ${run.completed} / ${run.total}，失败 ${run.failures.length} 个。失败项已保留在输入框中，可重试。`;
+    elements.recognitionMessage.textContent = `完成 ${run.completed} / ${run.total}，失败 ${run.failures.length} 个`;
   } else if (run.total > 0) {
     elements.recognitionTitle.textContent = "识别完成";
-    const cacheText = run.cached ? `其中 ${run.cached} 个使用了本地缓存。` : "";
+    const cacheText = run.cached ? `缓存 ${run.cached} 个` : "";
     const unresolved = run.unrecognized.length
-      ? ` ${run.unrecognized.length} 个词条 AI 无法确认，请在词库中修改释义。`
+      ? ` 未识别 ${run.unrecognized.length} 个`
       : "";
     const quotaText = state.aiQuota
-      ? ` AI 今日已用 ${state.aiQuota.used} / ${state.aiQuota.limit} 次。`
+      ? ` 今日 ${state.aiQuota.used} / ${state.aiQuota.limit}`
       : "";
     elements.recognitionMessage.textContent =
-      `${cacheText}${unresolved}${quotaText}`.trim() || "全部词条已处理。";
+      `${cacheText}${unresolved}${quotaText}`.trim() || "完成";
   }
 
   clearElement(elements.failureList);
@@ -1385,17 +1385,17 @@ function setLocalImportBusy(busy) {
   state.localValidating = busy;
   elements.localImportButton.disabled = busy;
   elements.addSingleButton.disabled = busy;
-  elements.localImportButton.textContent = busy ? "正在校验释义…" : "本地录入（0 token）";
+  elements.localImportButton.textContent = busy ? "校验中…" : "保存";
 }
 
 function renderLocalValidationProgress(current, total, word) {
   const percent = total ? Math.round((current / total) * 100) : 0;
   elements.recognitionPanel.hidden = false;
-  elements.recognitionTitle.textContent = "正在校验中英释义";
+  elements.recognitionTitle.textContent = "校验释义";
   elements.recognitionCounter.textContent = `${current} / ${total}`;
   elements.recognitionProgress.setAttribute("aria-valuenow", String(percent));
   elements.recognitionProgress.firstElementChild.style.width = `${percent}%`;
-  elements.recognitionMessage.textContent = `正在用内置共享词库核对“${word}”，不调用 AI，不消耗 token。`;
+  elements.recognitionMessage.textContent = `校验“${word}”`;
   elements.failureList.hidden = true;
   elements.retryFailedButton.hidden = true;
 }
@@ -1469,7 +1469,7 @@ function renderLocalImportStatus({
   elements.recognitionProgress.firstElementChild.style.width = error ? "0%" : "100%";
 
   if (error) {
-    elements.recognitionTitle.textContent = "本地录入未完成";
+    elements.recognitionTitle.textContent = "保存失败";
     elements.recognitionCounter.textContent = "0 / 1";
     elements.recognitionMessage.textContent = error;
     elements.failureList.hidden = true;
@@ -1479,23 +1479,23 @@ function renderLocalImportStatus({
   elements.recognitionTitle.textContent =
     failureCount || mismatches.length
       ? savedCount
-        ? "本地录入部分完成"
-        : "检测到释义错误"
-      : "本地录入完成";
+        ? "部分保存"
+        : "释义错误"
+      : "保存完成";
   elements.recognitionCounter.textContent = `${savedCount} / ${processedCount || 0}`;
-  const ignoredText = duplicateCount ? ` 已自动忽略 ${duplicateCount} 个重复英文词条。` : "";
+  const ignoredText = duplicateCount ? ` 重复 ${duplicateCount} 个` : "";
   const pendingText = unhandled.length
-    ? ` ${unhandled.length} 行缺少中文或格式有误，已保留在输入框中。`
+    ? ` 格式错误 ${unhandled.length} 行`
     : "";
   const mismatchText = mismatches.length
-    ? ` ${mismatches.length} 个词条的中文释义与内置词库不一致，未保存；请按下方常见释义修改。`
+    ? ` 释义不匹配 ${mismatches.length} 个`
     : "";
   const unverifiedText = unverifiedCount
-    ? ` ${unverifiedCount} 个词条未被内置词书收录，已按你填写的释义保存，但无法自动校验。`
+    ? ` 未校验 ${unverifiedCount} 个`
     : "";
   const savedText = savedCount
-    ? `已保存 ${savedCount} 个中英词条，未调用 AI，消耗 0 token。`
-    : "没有保存词条。";
+    ? `已保存 ${savedCount} 个`
+    : "未保存";
   elements.recognitionMessage.textContent =
     `${savedText}${mismatchText}${unverifiedText}${ignoredText}${pendingText}`.trim();
   elements.failureList.hidden = failureCount === 0;
@@ -1504,8 +1504,9 @@ function renderLocalImportStatus({
       element(
         "div",
         "failure-item",
-        `${mismatch.entry.rawLine}：与内置${mismatch.reference.bookTitle}的常见释义不一致。` +
-          `建议改为“${formatMeanings(mismatch.reference.word.meanings)}”。`
+        `${mismatch.entry.rawLine}：释义不符，建议“${formatMeanings(
+          mismatch.reference.word.meanings
+        )}”`
       )
     );
   }
@@ -1536,7 +1537,7 @@ async function handleLocalImportSubmit(singleOnly = false) {
   const unhandled = [
     ...parsed.englishOnly.map((item) => ({
       rawLine: item.rawLine,
-      message: "缺少中文释义。本地模式不会自动调用 AI。",
+      message: "缺少中文",
     })),
     ...parsed.invalid,
   ];
@@ -1547,10 +1548,10 @@ async function handleLocalImportSubmit(singleOnly = false) {
       unhandled,
       duplicateCount: parsed.duplicates.length,
       error: unhandled.length
-        ? "没有可保存的中英词对。请补充中文释义，或明确使用“AI 识别纯英文”。"
-        : "请至少输入一个中英词对。",
+        ? "请补充中文释义。"
+        : "请输入词对。",
     });
-    toast("本地录入需要同时提供英文和中文释义。", "error");
+    toast("请补充中文释义。", "error");
     return;
   }
 
@@ -1581,8 +1582,8 @@ async function handleLocalImportSubmit(singleOnly = false) {
       restoreRemainingLines();
       toast(
         mismatches.length
-          ? `${mismatches.length} 个词条释义未通过校验，请修改后再试。`
-          : "没有可保存的中英词条。",
+          ? `释义未通过 ${mismatches.length} 个`
+          : "没有可保存的词条。",
         "error",
         5200
       );
@@ -1630,7 +1631,7 @@ async function handleLocalImportSubmit(singleOnly = false) {
         5200
       );
     } else {
-      toast(`已本地保存 ${records.length} 个中英词条，未消耗 AI token。`);
+      toast(`已保存 ${records.length} 个词条。`);
     }
   } catch (error) {
     renderLocalImportStatus({
@@ -2454,7 +2455,7 @@ async function importSharedWords(keys = null) {
     toast(`共同词库导入失败：${error.message}`, "error", 5200);
   } finally {
     elements.sharedImportAllButton.disabled = false;
-    elements.sharedImportAllButton.textContent = "导入本分类";
+    elements.sharedImportAllButton.textContent = "导入";
   }
 }
 
@@ -2531,10 +2532,10 @@ function updateQuizPoolCount() {
   elements.quizPoolCount.textContent = `可抽背词条：${count}`;
   elements.quizWordbookStatus.textContent =
     wordbookId === "local"
-      ? "使用当前账号的本地词库，编辑后下一轮自动更新。"
+      ? "本地词库"
       : state.shared.loadedBooks[wordbookId]?.manifest
-        ? "已按需加载该词书分片；已加载内容可离线使用。"
-        : "首次开始时会下载词书并缓存，之后可离线使用。";
+        ? "已缓存"
+        : "首次使用需下载";
   elements.startQuizButton.disabled = count === 0;
   elements.quickStartButton.disabled = count === 0;
 }
@@ -2820,7 +2821,7 @@ function memorySelection(source, allKeys) {
 
 async function updateMemorizeOverview() {
   const source = state.settings.memorizeWordbook || "local";
-  elements.memorizeStatus.textContent = "正在读取词书…";
+  elements.memorizeStatus.textContent = "读取中…";
   elements.startMemorizeButton.disabled = true;
   elements.quickMemorizeButton.disabled = true;
   try {
@@ -2833,15 +2834,15 @@ async function updateMemorizeOverview() {
     );
     elements.memorizeStatus.textContent =
       selection.candidates.length > 0
-        ? `${context.title} · 共 ${context.allKeys.length} 个词条`
-        : `${context.title} · 今天没有待学习或到期的词条`;
+        ? `${context.title} · ${context.allKeys.length}`
+        : `${context.title} · 暂无到期词`;
     elements.startMemorizeButton.disabled = selection.candidates.length === 0;
     elements.quickMemorizeButton.disabled = selection.candidates.length === 0;
   } catch (error) {
     elements.memorizeDueCount.textContent = "0";
     elements.memorizeNewCount.textContent = "0";
     elements.memorizeLearnedCount.textContent = "0";
-    elements.memorizeStatus.textContent = `词书暂时无法读取：${error.message}`;
+    elements.memorizeStatus.textContent = `读取失败：${error.message}`;
   }
 }
 
@@ -2917,7 +2918,7 @@ async function startMemorizeSession() {
       toast("今天没有更多需要记背的词条。");
       return;
     }
-    elements.memorizeStatus.textContent = `正在准备 ${keys.length} 张卡片…`;
+    elements.memorizeStatus.textContent = `准备 ${keys.length} 张…`;
     const words = await loadMemoryWords(context, keys);
     if (!words.length) {
       toast("没有读取到可记背的词条。", "error");
@@ -3273,11 +3274,8 @@ function renderQuiz() {
     elements.submitAnswerButton.disabled = false;
     elements.skipQuestionButton.disabled = false;
     elements.answerInput.placeholder =
-      questionType === "en-zh" ? "输入中文意思，可写近义表达" : "输入英文拼写";
-    elements.answerHint.textContent =
-      questionType === "en-zh"
-        ? "支持义项、近义表达和中文标点；按 Enter 提交。"
-        : "按 Enter 提交；提交后可再次按 Enter 进入下一题。";
+      questionType === "en-zh" ? "中文意思" : "英文拼写";
+    elements.answerHint.textContent = "Enter 提交";
   }
   elements.nextQuestionButton.textContent = round.pending.length ? "下一题" : "查看本轮结果";
 

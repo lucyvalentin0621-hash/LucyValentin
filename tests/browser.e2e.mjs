@@ -432,7 +432,7 @@ try {
 
   await page.goto(baseUrl, { waitUntil: "networkidle" });
   await page.waitForFunction(
-    () => document.querySelector("#serviceStateText")?.textContent === "未登录 · 本地可用"
+    () => document.querySelector("#serviceStateText")?.textContent === "本地"
   );
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
@@ -440,7 +440,7 @@ try {
   await page.locator("#singleWord").fill("orange 苹果");
   await page.locator("#addSingleButton").click();
   await page.waitForFunction(
-    () => document.querySelector("#recognitionTitle")?.textContent === "检测到释义错误"
+    () => document.querySelector("#recognitionTitle")?.textContent === "释义错误"
   );
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
   assert.match(await page.locator("#failureList").textContent(), /橙子/);
@@ -450,12 +450,12 @@ try {
   // A correct bilingual pair is saved locally without any AI network request.
   await page.locator("#singleWord").fill("Apple 苹果");
   await page.locator("#addSingleButton").click();
-  await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "本地录入完成");
+  await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "保存完成");
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
   assert.equal(await page.locator(".word-primary").first().textContent(), "Apple");
   assert.match(await page.locator(".meaning-text").first().textContent(), /苹果/);
   assert.match(await page.locator(".source-badge").first().textContent(), /本地录入/);
-  assert.match(await page.locator("#recognitionMessage").textContent(), /0 token/);
+  assert.match(await page.locator("#recognitionMessage").textContent(), /已保存 1 个/);
   assert.equal(aiCalls, aiCallsBeforeLocalImport);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
   if (process.env.CAPTURE_MEMORY) {
@@ -468,7 +468,7 @@ try {
   // Guest mode can use local memory cards without an account or AI.
   await page.locator('[data-view="memorize"]').click();
   await page.waitForFunction(() =>
-    document.querySelector("#memorizeStatus")?.textContent.includes("共 1 个词条")
+    document.querySelector("#memorizeStatus")?.textContent.includes("我的本地词库 · 1")
   );
   await page.locator("#startMemorizeButton").click();
   await page.locator("#memoryCard").waitFor({ state: "visible" });
@@ -511,9 +511,9 @@ try {
   await page.locator(".switch-control").click();
   await page.waitForFunction(() => document.querySelector("#aiToggle")?.checked === true);
   await page.waitForFunction(() =>
-    document.querySelector("#aiAccessHint")?.textContent.includes("已开启 AI")
+    document.querySelector("#aiAccessHint")?.textContent.includes("已开启")
   );
-  assert.match(await page.locator("#aiAccessHint").textContent(), /已开启 AI/);
+  assert.match(await page.locator("#aiAccessHint").textContent(), /已开启/);
   await page.waitForFunction(() => !document.querySelector("#recognizeButton")?.disabled);
 
   // Only explicitly clicking the AI button processes English-only lines.
@@ -549,7 +549,7 @@ try {
   // Memory mode reveals meaning only after self-recall and schedules the next review.
   await page.locator('[data-view="memorize"]').click();
   await page.waitForFunction(() =>
-    document.querySelector("#memorizeStatus")?.textContent.includes("共 10 个词条")
+    document.querySelector("#memorizeStatus")?.textContent.includes("我的本地词库 · 10")
   );
   assert.equal(await page.locator("#memorizeDueCount").textContent(), "0");
   assert.equal(await page.locator("#memorizeNewCount").textContent(), "10");
@@ -595,7 +595,7 @@ try {
   assert.equal(await page.locator("#memoryResultGood").textContent(), "8");
   await page.locator("#memorizeWordbook").selectOption("ielts");
   await page.waitForFunction(() =>
-    document.querySelector("#memorizeStatus")?.textContent.includes("共 7298 个词条")
+    document.querySelector("#memorizeStatus")?.textContent.includes("雅思热门词汇 · 7298")
   );
   await page.locator("#startMemorizeButton").click();
   await page.locator("#memoryCard").waitFor({ state: "visible" });

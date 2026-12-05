@@ -5553,3 +5553,31 @@ select:focus {
     margin-bottom: 18px;
   }
 }
+
+.daily-ritual {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.hero {
+  min-height: 500px;
+}
+
+@media (max-width: 820px) {
+  .hero {
+    min-height: 520px;
+  }
+
+  .daily-ritual {
+    grid-template-columns: 1fr;
+  }
+
+  .ritual-action {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .checkin-week {
+    grid-column: 1;
+    grid-row: 2;
+  }
+}
