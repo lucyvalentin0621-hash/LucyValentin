@@ -71,8 +71,16 @@ const WORDBOOK_LABELS = {
   cet6: "大学英语六级",
 };
 
-const MEMORY_BOOK_IDS = Object.freeze(["local", "ielts", "dse", "cet4", "cet6"]);
+const MEMORY_BOOK_IDS = Object.freeze([
+  "local",
+  "ielts",
+  "dse",
+  "cet4",
+  "cet6",
+  "trending",
+]);
 const LEARNING_PROGRESS_PREFIX = "learningProgress:";
+const WORD_MARKS_PREFIX = "wordMarks:";
 const MEMORY_RATING_LABELS = Object.freeze(["不认识", "模糊", "想起来"]);
 
 const DAILY_ART = [
@@ -90,6 +98,7 @@ const state = {
   wordMap: new Map(),
   sessions: [],
   learningProgress: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
+  wordMarks: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
   memorizeSession: null,
   lastMemorizeResult: null,
   memorizeLoading: false,
@@ -98,6 +107,7 @@ const state = {
     query: "",
     page: 1,
     pageSize: 20,
+    markFilter: "all",
   },
   shared: {
     bookId: "ielts",
@@ -107,6 +117,7 @@ const state = {
     loadedBooks: {},
     loadingBookId: "",
     error: "",
+    markFilter: "all",
   },
   recognition: null,
   recognizing: false,
@@ -169,6 +180,7 @@ const elements = {
   retryFailedButton: $("#retryFailedButton"),
   libraryCount: $("#libraryCount"),
   librarySearch: $("#librarySearch"),
+  libraryFilterBar: $("#libraryFilterBar"),
   wordTableBody: $("#wordTableBody"),
   libraryEmpty: $("#libraryEmpty"),
   pagination: $("#pagination"),
@@ -209,6 +221,8 @@ const elements = {
   memoryExampleEn: $("#memoryExampleEn"),
   memoryExampleZh: $("#memoryExampleZh"),
   memoryRatingRow: $(".memory-rating-row"),
+  memoryStarButton: $("#memoryStarButton"),
+  memoryFamiliarButton: $("#memoryFamiliarButton"),
   memoryResultTotal: $("#memoryResultTotal"),
   memoryResultAgain: $("#memoryResultAgain"),
   memoryResultHard: $("#memoryResultHard"),
@@ -285,6 +299,7 @@ const elements = {
   logoutButton: $("#logoutButton"),
   sharedBookTabs: $("#sharedBookTabs"),
   sharedSearch: $("#sharedSearch"),
+  sharedFilterBar: $("#sharedFilterBar"),
   sharedImportAllButton: $("#sharedImportAllButton"),
   sharedBookTitle: $("#sharedBookTitle"),
   sharedBookShortTitle: $("#sharedBookShortTitle"),
@@ -605,12 +620,39 @@ function normalizeLearningMap(value) {
   return output;
 }
 
+function normalizeWordMarks(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const output = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (["__proto__", "constructor", "prototype"].includes(key)) continue;
+    if (!key || !item || typeof item !== "object") continue;
+    const starred = item.starred === true;
+    const familiar = item.familiar === true;
+    if (!starred && !familiar) continue;
+    output[key] = {
+      starred,
+      familiar,
+      updatedAt: Number(item.updatedAt) || Date.now(),
+    };
+  }
+  return output;
+}
+
 async function loadLearningProgress() {
   const values = await Promise.all(
     MEMORY_BOOK_IDS.map((id) => db.getSetting(`${LEARNING_PROGRESS_PREFIX}${id}`, {}))
   );
   state.learningProgress = Object.fromEntries(
     MEMORY_BOOK_IDS.map((id, index) => [id, normalizeLearningMap(values[index])])
+  );
+}
+
+async function loadWordMarks() {
+  const values = await Promise.all(
+    MEMORY_BOOK_IDS.map((id) => db.getSetting(`${WORD_MARKS_PREFIX}${id}`, {}))
+  );
+  state.wordMarks = Object.fromEntries(
+    MEMORY_BOOK_IDS.map((id, index) => [id, normalizeWordMarks(values[index])])
   );
 }
 
@@ -621,6 +663,7 @@ async function loadAllData() {
     db.getSetting("userSettings", DEFAULT_SETTINGS),
   ]);
   await loadLearningProgress();
+  await loadWordMarks();
   state.words = words;
   state.sessions = sessions;
   state.settings = {
@@ -1629,8 +1672,15 @@ function renderAll() {
 
 function filteredWords() {
   const query = state.library.query.trim().toLocaleLowerCase("zh-CN");
-  if (!query) return state.words;
-  return state.words.filter(
+  const marks = state.wordMarks.local || {};
+  let words = state.words;
+  if (state.library.markFilter === "starred") {
+    words = words.filter((word) => marks[word.key]?.starred);
+  } else if (state.library.markFilter === "familiar") {
+    words = words.filter((word) => marks[word.key]?.familiar);
+  }
+  if (!query) return words;
+  return words.filter(
     (word) =>
       word.word.toLocaleLowerCase("en-US").includes(query) ||
       formatMeanings(word.meanings).toLocaleLowerCase("zh-CN").includes(query)
@@ -1639,6 +1689,9 @@ function filteredWords() {
 
 function renderLibrary() {
   elements.libraryCount.textContent = String(state.words.length);
+  for (const button of $$("[data-library-filter]", elements.libraryFilterBar)) {
+    button.classList.toggle("is-active", button.dataset.libraryFilter === state.library.markFilter);
+  }
   const words = filteredWords();
   const totalPages = Math.max(1, Math.ceil(words.length / state.library.pageSize));
   state.library.page = Math.min(Math.max(1, state.library.page), totalPages);
@@ -1663,7 +1716,13 @@ function renderLibrary() {
     const wordPrimary = element("div", "word-primary", word.word);
     wordPrimary.title = word.word;
     const lower = element("span", "word-sub", word.key);
-    englishCell.append(wordPrimary, lower);
+    const wordTitleRow = element("div", "word-title-row");
+    const mark = markFor("local", word.key);
+    wordTitleRow.append(
+      wordPrimary,
+      markControl("starred", "local", word.key, mark.starred ? "★" : "☆", mark.starred)
+    );
+    englishCell.append(wordTitleRow, lower);
 
     const meaningCell = document.createElement("td");
     meaningCell.dataset.label = "中文释义";
@@ -1701,6 +1760,16 @@ function renderLibrary() {
       sourceCell.append(document.createElement("br"));
       sourceCell.append(element("span", "status-badge is-warning", "待补充释义"));
     }
+    sourceCell.append(
+      markControl(
+        "familiar",
+        "local",
+        word.key,
+        mark.familiar ? "已熟悉" : "标记熟悉",
+        mark.familiar,
+        "word-familiar-button"
+      )
+    );
 
     const actionCell = document.createElement("td");
     actionCell.dataset.label = "操作";
@@ -1730,6 +1799,20 @@ function rowAction(label, action, key, extraClass = "") {
   button.type = "button";
   button.dataset.action = action;
   button.dataset.key = key;
+  return button;
+}
+
+function markControl(action, source, key, label, active, extraClass = "") {
+  const button = element(
+    "button",
+    `word-mark-button ${extraClass}${active ? " is-active" : ""}`.trim(),
+    label
+  );
+  button.type = "button";
+  button.dataset.markAction = action;
+  button.dataset.markSource = source;
+  button.dataset.markKey = key;
+  button.title = action === "starred" ? "星标词汇" : "标记为已熟悉";
   return button;
 }
 
@@ -1868,6 +1951,10 @@ async function deleteSingleWord(key) {
     delete state.learningProgress.local[key];
     scheduleLearningProgressSave("local");
   }
+  if (state.wordMarks.local?.[key]) {
+    delete state.wordMarks.local[key];
+    await persistWordMarks("local");
+  }
   if (state.round?.current?.key === key && !state.round.feedback) {
     state.round.current = null;
   }
@@ -1945,10 +2032,50 @@ function renderSharedLibrary() {
   }
 
   const query = state.shared.query.trim().toLocaleLowerCase("zh-CN");
-  const totalPages = Math.max(1, Math.ceil(manifest.count / state.shared.pageSize));
+  const markFilter = state.shared.markFilter;
+  for (const button of $$("[data-shared-filter]", elements.sharedFilterBar)) {
+    button.classList.toggle("is-active", button.dataset.sharedFilter === markFilter);
+  }
+  const markedMode = markFilter !== "all";
+  if (
+    markedMode &&
+    record.markedFilter !== markFilter &&
+    record.markedLoadingFilter !== markFilter
+  ) {
+    queueMicrotask(() => loadSharedMarkedWords(markFilter).catch(() => {}));
+  }
+  const markedWords = markedMode
+    ? (record.markedWords || []).filter(
+        (word) =>
+          !query ||
+          word.word.toLocaleLowerCase("en-US").includes(query) ||
+          formatMeanings(word.meanings).toLocaleLowerCase("zh-CN").includes(query)
+      )
+    : null;
+  const displayCount = markedMode ? markedWords.length : manifest.count;
+  const totalPages = Math.max(1, Math.ceil(displayCount / state.shared.pageSize));
   state.shared.page = Math.min(Math.max(state.shared.page, 1), totalPages);
   let pageWords;
-  if (query) {
+  if (markedMode) {
+    if (record.markedLoadingFilter === markFilter) {
+      elements.sharedWordList.append(
+        element("div", "shared-empty", "正在读取已标记的词汇…")
+      );
+      elements.sharedCount.textContent =
+        markFilter === "starred" ? "正在读取星标词汇" : "正在读取已熟悉词汇";
+      elements.sharedPageInfo.textContent = "读取中";
+      return;
+    }
+    const start = (state.shared.page - 1) * state.shared.pageSize;
+    pageWords = markedWords.slice(start, start + state.shared.pageSize);
+    elements.sharedCount.textContent =
+      markFilter === "starred"
+        ? `${markedWords.length} 个星标词汇`
+        : `${markedWords.length} 个已熟悉词汇`;
+    elements.sharedPrevPageButton.disabled = state.shared.page <= 1;
+    elements.sharedNextPageButton.disabled = state.shared.page >= totalPages;
+    elements.sharedPageInfo.textContent = `第 ${state.shared.page} / ${totalPages} 页`;
+  } else if (query) {
     if (record.searching) {
       elements.sharedWordList.append(
         element(
@@ -1991,6 +2118,7 @@ function renderSharedLibrary() {
 
   for (const word of pageWords) {
     const existing = state.wordMap.has(word.key);
+    const mark = markFor(book.id, word.key);
     const row = element("div", "shared-word-row");
     const name = element("div", "shared-word-name");
     name.append(
@@ -2034,7 +2162,27 @@ function renderSharedLibrary() {
     button.type = "button";
     button.dataset.sharedKey = word.key;
     button.disabled = existing;
-    row.append(name, content, button);
+    const rowActions = element("div", "shared-row-actions");
+    rowActions.append(
+      markControl(
+        "starred",
+        book.id,
+        word.key,
+        mark.starred ? "★" : "☆",
+        mark.starred,
+        "shared-word-mark"
+      ),
+      markControl(
+        "familiar",
+        book.id,
+        word.key,
+        mark.familiar ? "已熟悉" : "熟悉",
+        mark.familiar,
+        "shared-word-mark shared-word-familiar"
+      ),
+      button
+    );
+    row.append(name, content, rowActions);
     elements.sharedWordList.append(row);
   }
 }
@@ -2045,6 +2193,30 @@ function normalizeSharedWord(word) {
     key: word.key || word.word.toLocaleLowerCase("en-US"),
     recognized: word.recognized !== false && word.meanings?.length > 0,
   };
+}
+
+async function loadSharedMarkedWords(filter) {
+  const bookId = state.shared.bookId;
+  const record = state.shared.loadedBooks[bookId];
+  if (!record?.manifest || !["starred", "familiar"].includes(filter)) return;
+  record.markedLoadingFilter = filter;
+  renderSharedLibrary();
+  const marks = state.wordMarks[bookId] || {};
+  const keys = Object.keys(marks).filter((key) => marks[key]?.[filter]);
+  try {
+    const context = await getMemoryBookContext(bookId);
+    const words = await loadMemoryWords(context, keys);
+    record.markedWords = words.sort((a, b) => a.word.localeCompare(b.word, "en"));
+    record.markedFilter = filter;
+  } catch {
+    record.markedWords = [];
+    record.markedFilter = filter;
+  } finally {
+    record.markedLoadingFilter = "";
+    if (state.shared.bookId === bookId && state.shared.markFilter === filter) {
+      renderSharedLibrary();
+    }
+  }
 }
 
 async function ensureSharedPage(id = state.shared.bookId, page = 1) {
@@ -2290,7 +2462,15 @@ async function deleteAllDataWithDoubleConfirmation() {
   const hasLearningProgress = MEMORY_BOOK_IDS.some(
     (id) => Object.keys(state.learningProgress[id] || {}).length > 0
   );
-  if (!state.words.length && !state.sessions.length && !hasLearningProgress) {
+  const hasWordMarks = MEMORY_BOOK_IDS.some(
+    (id) => Object.keys(state.wordMarks[id] || {}).length > 0
+  );
+  if (
+    !state.words.length &&
+    !state.sessions.length &&
+    !hasLearningProgress &&
+    !hasWordMarks
+  ) {
     toast("当前没有可删除的数据。");
     return;
   }
@@ -2321,6 +2501,7 @@ async function deleteAllDataWithDoubleConfirmation() {
   state.memorizeSession = null;
   state.lastMemorizeResult = null;
   state.learningProgress = Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}]));
+  state.wordMarks = Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}]));
   state.lastResult = null;
   state.library.page = 1;
   state.settings = { ...DEFAULT_SETTINGS };
@@ -2336,10 +2517,17 @@ function updateQuizPoolCount() {
     wordbookId === "local"
       ? null
       : SHARED_WORDBOOKS.find((book) => book.id === wordbookId);
+  const marks = state.wordMarks[wordbookId] || {};
+  const manifest = state.shared.loadedBooks[wordbookId]?.manifest;
+  const familiarCount = Object.entries(marks).filter(
+    ([key, mark]) =>
+      mark?.familiar &&
+      (!manifest?.wordShards || Object.hasOwn(manifest.wordShards, key))
+  ).length;
   const count =
     wordbookId === "local"
-      ? eligibleQuizWords(state.words).length
-      : sharedBook?.count ?? 0;
+      ? eligibleQuizWords(state.words).filter((word) => !marks[word.key]?.familiar).length
+      : Math.max(0, (sharedBook?.count ?? 0) - familiarCount);
   elements.quizPoolCount.textContent = `可抽背词条：${count}`;
   elements.quizWordbookStatus.textContent =
     wordbookId === "local"
@@ -2453,6 +2641,88 @@ function scheduleLearningProgressSave(source) {
   );
 }
 
+async function persistWordMarks(source) {
+  if (!MEMORY_BOOK_IDS.includes(source)) return;
+  await db.setSetting(`${WORD_MARKS_PREFIX}${source}`, state.wordMarks[source] || {});
+}
+
+function markFor(source, key) {
+  return state.wordMarks[source]?.[key] || { starred: false, familiar: false };
+}
+
+function updateMemoryMarkButtons() {
+  const session = state.memorizeSession;
+  if (!session?.current) return;
+  const mark = markFor(session.source, session.current.key);
+  elements.memoryStarButton.textContent = mark.starred ? "★ 已星标" : "☆ 星标";
+  elements.memoryStarButton.classList.toggle("is-active", mark.starred);
+  elements.memoryFamiliarButton.textContent = mark.familiar ? "已熟悉" : "标记已熟悉";
+  elements.memoryFamiliarButton.classList.toggle("is-active", mark.familiar);
+}
+
+async function skipFamiliarMemoryCard() {
+  const session = state.memorizeSession;
+  if (!session?.current) return;
+  session.total = Math.max(0, session.total - 1);
+  const next = session.remaining.shift();
+  if (next) {
+    session.current = next;
+    session.revealed = false;
+    await persistActiveMemorizeSession();
+    renderMemorize();
+    return;
+  }
+  if (session.results.length) {
+    await finishMemorizeSession();
+    return;
+  }
+  await db.deleteSetting("activeMemorize").catch(() => {});
+  state.memorizeSession = null;
+  state.lastMemorizeResult = null;
+  renderMemorize();
+}
+
+async function toggleWordMark(source, key, field) {
+  if (!["starred", "familiar"].includes(field) || !MEMORY_BOOK_IDS.includes(source)) {
+    return;
+  }
+  const sourceMarks = state.wordMarks[source] || {};
+  const current = sourceMarks[key] || { starred: false, familiar: false };
+  const next = {
+    ...current,
+    [field]: !current[field],
+    updatedAt: Date.now(),
+  };
+  if (!next.starred && !next.familiar) delete sourceMarks[key];
+  else sourceMarks[key] = next;
+  state.wordMarks[source] = sourceMarks;
+  await persistWordMarks(source).catch(() => {
+    toast("词汇标记保存失败，请检查浏览器存储权限。", "error");
+  });
+  const markedWord =
+    state.memorizeSession?.current?.key === key
+      ? state.memorizeSession.current.word
+      : "";
+
+  if (state.shared.loadedBooks[source]) {
+    state.shared.loadedBooks[source].markedWords = null;
+    state.shared.loadedBooks[source].markedFilter = "";
+  }
+  renderLibrary();
+  renderSharedLibrary();
+  renderMemorize();
+  updateQuizPoolCount();
+  updateMemorizeOverview().catch(() => {});
+  if (state.memorizeSession?.source === source && state.memorizeSession.current?.key === key) {
+    if (field === "familiar" && next.familiar) {
+      await skipFamiliarMemoryCard();
+      toast(`已将“${markedWord || "该词"}”标记为熟悉并跳过。`);
+    } else {
+      updateMemoryMarkButtons();
+    }
+  }
+}
+
 function memorySourceTitle(source) {
   return source === "local"
     ? WORDBOOK_LABELS.local
@@ -2473,6 +2743,15 @@ async function getMemoryBookContext(source) {
   }
   const book = getSharedWordbook(source);
   if (!book) throw new Error("找不到所选词书。");
+  if (source === "trending") {
+    const words = book.words.map(normalizeSharedWord);
+    return {
+      source,
+      title: book.title,
+      allKeys: words.map((word) => word.key),
+      localWords: new Map(words.map((word) => [word.key, word])),
+    };
+  }
   const manifest = await loadSharedManifest(book);
   const record = state.shared.loadedBooks[source] || {
     manifest,
@@ -2495,7 +2774,7 @@ async function getMemoryBookContext(source) {
 }
 
 async function loadMemoryWords(context, keys) {
-  if (context.source === "local") {
+  if (context.localWords) {
     return keys.map((key) => context.localWords.get(key)).filter(Boolean);
   }
   const shardGroups = new Map();
@@ -2521,18 +2800,20 @@ async function loadMemoryWords(context, keys) {
 
 function memorySelection(source, allKeys) {
   const progress = state.learningProgress[source] || {};
-  const keySet = new Set(allKeys);
+  const marks = state.wordMarks[source] || {};
+  const activeKeys = allKeys.filter((key) => !marks[key]?.familiar);
+  const keySet = new Set(activeKeys);
   const now = Date.now();
   const due = Object.entries(progress)
     .filter(([key, item]) => keySet.has(key) && Number(item.dueAt) <= now)
     .sort((a, b) => Number(a[1].dueAt) - Number(b[1].dueAt))
     .map(([key]) => key);
   const dueSet = new Set(due);
-  const unseen = allKeys.filter((key) => !progress[key] && !dueSet.has(key));
+  const unseen = activeKeys.filter((key) => !progress[key] && !dueSet.has(key));
   return {
     due,
     unseen,
-    learnedCount: allKeys.length - unseen.length,
+    learnedCount: activeKeys.length - unseen.length,
     candidates: [...new Set([...due, ...unseen])],
   };
 }
@@ -2612,6 +2893,7 @@ function renderMemorize() {
   elements.memoryExampleZh.textContent = example?.zh || "";
   elements.memoryDetails.hidden = session.revealed !== true;
   elements.revealMeaningButton.hidden = session.revealed === true;
+  updateMemoryMarkButtons();
 }
 
 async function startMemorizeSession() {
@@ -2784,7 +3066,7 @@ function createRound({
     ...word,
     key: word.key || toWordKey(word.word),
     recognized: word.recognized !== false && word.meanings?.length > 0,
-  }));
+  })).filter((word) => !state.wordMarks[wordbookId]?.[word.key]?.familiar);
   const queue = buildRoundQueue(normalizedPool, {
     mode: state.settings.mode,
     count,
@@ -3362,6 +3644,7 @@ function exportJson() {
     words: state.words,
     sessions: state.sessions,
     learningProgress: state.learningProgress,
+    wordMarks: state.wordMarks,
     settings: {
       mode: state.settings.mode,
       count: state.settings.count,
@@ -3572,6 +3855,7 @@ async function importFile(file) {
     let rawSessions = [];
     let importedSettings = null;
     let importedProgress = null;
+    let importedMarks = null;
     if (extension === "csv" || (!text.trim().startsWith("{") && !text.trim().startsWith("["))) {
       rawWords = parseCsv(text);
     } else {
@@ -3583,6 +3867,10 @@ async function importFile(file) {
       importedProgress =
         payload?.learningProgress && typeof payload.learningProgress === "object"
           ? payload.learningProgress
+          : null;
+      importedMarks =
+        payload?.wordMarks && typeof payload.wordMarks === "object"
+          ? payload.wordMarks
           : null;
     }
     if (!Array.isArray(rawWords)) throw new Error("备份中缺少 words 数组。");
@@ -3677,6 +3965,19 @@ async function importFile(file) {
         }
         state.learningProgress[source] = existing;
         await persistLearningProgress(source);
+      }
+    }
+    if (importedMarks) {
+      for (const source of MEMORY_BOOK_IDS) {
+        const incoming = normalizeWordMarks(importedMarks[source]);
+        const existing = state.wordMarks[source] || {};
+        for (const [key, item] of Object.entries(incoming)) {
+          if (!existing[key] || Number(item.updatedAt) >= Number(existing[key].updatedAt)) {
+            existing[key] = item;
+          }
+        }
+        state.wordMarks[source] = existing;
+        await persistWordMarks(source);
       }
     }
 
@@ -3790,6 +4091,13 @@ function bindEvents() {
     state.library.page += 1;
     renderLibrary();
   });
+  elements.libraryFilterBar.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-library-filter]");
+    if (!button) return;
+    state.library.markFilter = button.dataset.libraryFilter;
+    state.library.page = 1;
+    renderLibrary();
+  });
   elements.wordTableBody.addEventListener("click", handleWordTableAction);
   elements.deleteAllButton.addEventListener("click", deleteAllDataWithDoubleConfirmation);
 
@@ -3807,9 +4115,23 @@ function bindEvents() {
     "input",
     debounce(async () => {
       state.shared.page = 1;
+      if (state.shared.markFilter !== "all") {
+        state.shared.query = elements.sharedSearch.value;
+        renderSharedLibrary();
+        return;
+      }
       await performSharedSearch(elements.sharedSearch.value);
     }, 160)
   );
+  elements.sharedFilterBar.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-shared-filter]");
+    if (!button) return;
+    state.shared.markFilter = button.dataset.sharedFilter;
+    state.shared.query = "";
+    state.shared.page = 1;
+    elements.sharedSearch.value = "";
+    renderSharedLibrary();
+  });
   elements.sharedWordList.addEventListener("click", (event) => {
     const reload = event.target.closest("[data-reload-book]");
     if (reload) {
@@ -3821,11 +4143,21 @@ function bindEvents() {
   });
   elements.sharedImportAllButton.addEventListener("click", () => importSharedWords());
   elements.sharedPrevPageButton.addEventListener("click", async () => {
-    await ensureSharedPage(state.shared.bookId, Math.max(1, state.shared.page - 1));
+    if (state.shared.markFilter !== "all") {
+      state.shared.page = Math.max(1, state.shared.page - 1);
+      renderSharedLibrary();
+    } else {
+      await ensureSharedPage(state.shared.bookId, Math.max(1, state.shared.page - 1));
+    }
     document.querySelector(".shared-browser")?.scrollIntoView({ behavior: "smooth" });
   });
   elements.sharedNextPageButton.addEventListener("click", async () => {
-    await ensureSharedPage(state.shared.bookId, state.shared.page + 1);
+    if (state.shared.markFilter !== "all") {
+      state.shared.page += 1;
+      renderSharedLibrary();
+    } else {
+      await ensureSharedPage(state.shared.bookId, state.shared.page + 1);
+    }
     document.querySelector(".shared-browser")?.scrollIntoView({ behavior: "smooth" });
   });
 
@@ -3871,6 +4203,18 @@ function bindEvents() {
     const button = event.target.closest("[data-memory-rating]");
     if (!button) return;
     rateMemorizeCard(Number(button.dataset.memoryRating));
+  });
+  elements.memoryStarButton.addEventListener("click", () => {
+    const session = state.memorizeSession;
+    if (session?.current) {
+      toggleWordMark(session.source, session.current.key, "starred");
+    }
+  });
+  elements.memoryFamiliarButton.addEventListener("click", () => {
+    const session = state.memorizeSession;
+    if (session?.current) {
+      toggleWordMark(session.source, session.current.key, "familiar");
+    }
   });
   elements.endMemorizeButton.addEventListener("click", endMemorizeSessionEarly);
   elements.memoryAgainButton.addEventListener("click", startMemorizeSession);
@@ -3926,6 +4270,15 @@ function bindEvents() {
   elements.deleteEverythingButton.addEventListener("click", deleteAllDataWithDoubleConfirmation);
 
   elements.editWordForm.addEventListener("submit", saveEditedWord);
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-mark-action]");
+    if (!button) return;
+    toggleWordMark(
+      button.dataset.markSource,
+      button.dataset.markKey,
+      button.dataset.markAction
+    ).catch(() => {});
+  });
   for (const button of $$("[data-close-dialog]")) {
     button.addEventListener("click", () => {
       const dialog = document.getElementById(button.dataset.closeDialog);

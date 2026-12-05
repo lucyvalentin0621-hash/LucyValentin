@@ -444,8 +444,8 @@ export class CloudService {
 
   async buildLocalMaps() {
     await db.ensureSessionSyncIds();
-    const memoryBookIds = ["local", "ielts", "dse", "cet4", "cet6"];
-    const [words, sessions, settings, tombstones, ...progressRecords] = await Promise.all([
+    const memoryBookIds = ["local", "ielts", "dse", "cet4", "cet6", "trending"];
+    const [words, sessions, settings, tombstones, ...trackedSettingRecords] = await Promise.all([
       db.getAllWords(),
       db.getAllSessions(1000),
       db.getSettingRecord("userSettings"),
@@ -453,7 +453,12 @@ export class CloudService {
       ...memoryBookIds.map((id) =>
         db.getSettingRecord(`learningProgress:${id}`)
       ),
+      ...memoryBookIds.map((id) =>
+        db.getSettingRecord(`wordMarks:${id}`)
+      ),
     ]);
+    const progressRecords = trackedSettingRecords.slice(0, memoryBookIds.length);
+    const markRecords = trackedSettingRecords.slice(memoryBookIds.length);
     const records = new Map();
     const localTombstones = new Map();
 
@@ -494,6 +499,16 @@ export class CloudService {
         record_key: progress.key,
         payload: progress.value,
         updated_at: Number(progress.updatedAt || Date.now()),
+        deleted_at: null,
+      });
+    }
+    for (const marks of markRecords) {
+      if (!marks?.key || !marks.value) continue;
+      records.set(recordId("settings", marks.key), {
+        collection: "settings",
+        record_key: marks.key,
+        payload: marks.value,
+        updated_at: Number(marks.updatedAt || Date.now()),
         deleted_at: null,
       });
     }
@@ -571,7 +586,8 @@ export class CloudService {
     if (
       remote.collection === "settings" &&
       (remote.record_key === "userSettings" ||
-        String(remote.record_key).startsWith("learningProgress:"))
+        String(remote.record_key).startsWith("learningProgress:") ||
+        String(remote.record_key).startsWith("wordMarks:"))
     ) {
       await db.setSetting(
         remote.record_key,

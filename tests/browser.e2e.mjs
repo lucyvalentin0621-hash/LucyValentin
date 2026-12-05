@@ -458,6 +458,12 @@ try {
   assert.match(await page.locator("#recognitionMessage").textContent(), /0 token/);
   assert.equal(aiCalls, aiCallsBeforeLocalImport);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
+  if (process.env.CAPTURE_MEMORY) {
+    await page.screenshot({
+      path: "test-results/dark-library-desktop.png",
+      fullPage: true,
+    });
+  }
 
   // Guest mode can use local memory cards without an account or AI.
   await page.locator('[data-view="memorize"]').click();
@@ -469,9 +475,18 @@ try {
   await page.locator("#revealMeaningButton").click();
   await page.locator("#memoryDetails").waitFor({ state: "visible" });
   assert.match(await page.locator("#memoryMeanings").textContent(), /苹果/);
-  await page.locator("#endMemorizeButton").click();
+  await page.locator("#memoryFamiliarButton").click();
   await page.locator("#memoryEmpty").waitFor({ state: "visible" });
   await page.locator('[data-view="library"]').click();
+  await page
+    .locator('#wordTableBody [data-mark-action="familiar"][data-mark-key="apple"]')
+    .click();
+  await page.waitForFunction(
+    () =>
+      !document
+        .querySelector('#wordTableBody [data-mark-action="familiar"][data-mark-key="apple"]')
+        ?.classList.contains("is-active")
+  );
 
   // A designated account is required by Supabase and receives the local guest data.
   await page.locator("#accountButton").click();
@@ -745,6 +760,31 @@ try {
   await answerRound("audio");
   assert.equal(await page.locator("#resultCorrect").textContent(), "10");
 
+  // Star and familiar marks filter the library and remove familiar words from quizzes.
+  await page.locator('[data-view="library"]').click();
+  const starApple = page.locator(
+    '#wordTableBody [data-mark-action="starred"][data-mark-key="apple"]'
+  );
+  await starApple.click();
+  await page.locator('[data-library-filter="starred"]').click();
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.match(await page.locator("#wordTableBody").textContent(), /apple/i);
+  await page.locator('[data-library-filter="all"]').click();
+  const familiarEnvironment = page.locator(
+    '#wordTableBody [data-mark-action="familiar"][data-mark-key="environment"]'
+  );
+  await familiarEnvironment.click();
+  await page.locator('[data-library-filter="familiar"]').click();
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.match(await page.locator("#wordTableBody").textContent(), /environment/i);
+  await page.locator('[data-view="study"]').click();
+  await page.locator("#quizWordbook").selectOption("local");
+  await page.waitForFunction(() =>
+    document.querySelector("#quizPoolCount")?.textContent.includes("9")
+  );
+  await page.locator('[data-view="library"]').click();
+  await page.locator('[data-library-filter="all"]').click();
+
   // A second device logs into the same account and receives words, history and settings.
   await page.locator("#accountButton").click();
   await page.locator("#syncNowButton").click();
@@ -766,6 +806,15 @@ try {
         record.user_id === cloudUsers.get("owner@example.com").id &&
         record.collection === "settings" &&
         record.record_key === "learningProgress:local"
+    ),
+    true
+  );
+  assert.equal(
+    [...cloudRecords.values()].some(
+      (record) =>
+        record.user_id === cloudUsers.get("owner@example.com").id &&
+        record.collection === "settings" &&
+        record.record_key === "wordMarks:local"
     ),
     true
   );
@@ -811,6 +860,11 @@ try {
   );
   assert.equal(await secondPage.locator("#aiToggle").isChecked(), true);
   await secondPage.locator('[data-close-dialog="accountDialog"]').click();
+  await secondPage.locator('[data-library-filter="familiar"]').click();
+  await secondPage.waitForFunction(
+    () => document.querySelectorAll("#wordTableBody tr").length === 1
+  );
+  assert.match(await secondPage.locator("#wordTableBody").textContent(), /environment/i);
   await secondPage.locator('[data-view="stats"]').click();
   await secondPage.waitForFunction(
     () => document.querySelectorAll("#sessionList .session-item").length === 5
@@ -882,6 +936,18 @@ try {
   );
   assert.equal(fullWordbookRequests, 0);
   assert.ok(requestedWordbookShards.some((item) => item === "cet4:000"));
+  const firstSharedRow = page.locator(".shared-word-row").first();
+  const firstSharedWord = await firstSharedRow.locator(".shared-word-name strong").textContent();
+  await firstSharedRow.locator('[data-mark-action="starred"]').click();
+  await page.locator('[data-shared-filter="starred"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#sharedCount")?.textContent.includes("1 个星标词汇")
+  );
+  assert.match(
+    await page.locator("#sharedWordList").textContent(),
+    new RegExp(firstSharedWord.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i")
+  );
+  await page.locator('[data-shared-filter="all"]').click();
   await page.locator("#sharedSearch").fill("abandon");
   await page.waitForFunction(
     () => document.querySelectorAll("#sharedWordList .shared-word-row").length === 1

@@ -1,4 +1,4 @@
-const CACHE_VERSION = "vocab-trail-pwa-v1";
+const CACHE_VERSION = "vocab-trail-pwa-v2";
 const scopeUrl = new URL(self.registration.scope);
 const appUrl = (path) => new URL(path, scopeUrl).href;
 

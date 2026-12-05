@@ -7,7 +7,7 @@
       name="description"
       content="中英词对本地录入、间隔复习记背、随机拼写、听音和释义抽背，无需为普通学习消耗 AI token。"
     />
-    <meta name="theme-color" content="#11211f" />
+    <meta name="theme-color" content="#07100e" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="词迹" />
@@ -221,6 +221,12 @@
               </div>
             </div>
 
+            <div class="word-filter-bar" id="libraryFilterBar" aria-label="本地词库筛选">
+              <button class="filter-chip is-active" type="button" data-library-filter="all">全部</button>
+              <button class="filter-chip" type="button" data-library-filter="starred">★ 星标</button>
+              <button class="filter-chip" type="button" data-library-filter="familiar">已熟悉</button>
+            </div>
+
             <div class="table-wrap">
               <table class="word-table">
                 <thead>
@@ -295,6 +301,11 @@
             <div class="shared-list-meta">
               <span id="sharedCount">0 个词条</span>
               <span>已存在的词条会保留你当前的释义</span>
+            </div>
+            <div class="word-filter-bar" id="sharedFilterBar" aria-label="共同词库筛选">
+              <button class="filter-chip is-active" type="button" data-shared-filter="all">全部</button>
+              <button class="filter-chip" type="button" data-shared-filter="starred">★ 星标</button>
+              <button class="filter-chip" type="button" data-shared-filter="familiar">已熟悉</button>
             </div>
             <div class="shared-word-list" id="sharedWordList"></div>
             <div class="library-footer shared-footer">
@@ -388,6 +399,12 @@
               </div>
 
               <div class="memory-front">
+                <div class="memory-mark-row">
+                  <button class="memory-mark-button" id="memoryStarButton" type="button">☆ 星标</button>
+                  <button class="memory-mark-button" id="memoryFamiliarButton" type="button">
+                    标记已熟悉
+                  </button>
+                </div>
                 <p class="memory-word-meta" id="memoryWordMeta"></p>
                 <h2 class="memory-word" id="memoryWord"></h2>
                 <button class="button button-secondary memory-listen" id="speakMemoryWordButton" type="button">
