@@ -61,6 +61,11 @@ try {
     }
   });
   await page.goto(`http://127.0.0.1:${port}/repo/`, { waitUntil: "networkidle" });
+  await page.waitForFunction(async () => {
+    const registration = await navigator.serviceWorker.ready;
+    return Boolean(registration.active);
+  });
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker.controller));
   await page.locator('[data-view="shared"]').click();
   await page.locator('[data-book-id="cet4"]').click();
   await page.waitForFunction(() =>
@@ -72,10 +77,25 @@ try {
     sheetCount: await page.evaluate(() => document.styleSheets.length),
     hasCheckin: await page.locator("#checkInButton").count(),
     sharedPage: await page.locator("#sharedPageInfo").textContent(),
+    manifestHref: await page.locator('link[rel="manifest"]').getAttribute("href"),
+    serviceWorkerControlled: await page.evaluate(
+      () => Boolean(navigator.serviceWorker.controller)
+    ),
     errors,
   };
+  await page.context().setOffline(true);
+  await page.reload({ waitUntil: "domcontentloaded" });
+  result.offlineReloadTitle = await page.title();
+  result.offlineHeading = await page.locator("#libraryHeading").count();
+  await page.context().setOffline(false);
   console.log(JSON.stringify(result, null, 2));
-  if (errors.length || !result.dailyImage?.includes("/repo/art/daily/")) {
+  if (
+    errors.length ||
+    !result.dailyImage?.includes("/repo/art/daily/") ||
+    !result.serviceWorkerControlled ||
+    !result.offlineReloadTitle.includes("词迹") ||
+    result.offlineHeading !== 1
+  ) {
     process.exitCode = 1;
   }
 } finally {

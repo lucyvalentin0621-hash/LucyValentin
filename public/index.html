@@ -8,6 +8,11 @@
       content="输入中英文词对即可本地保存词库，无需 AI token，并进行随机拼写、听音和释义抽背。"
     />
     <meta name="theme-color" content="#11211f" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="词迹" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'sha256-BkKP2XO6WOEc3kXOiLr2ZoY83hamalKjPY9xBcbXVuw='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://*.supabase.co http://127.0.0.1:* http://localhost:*; media-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'"
@@ -674,6 +679,24 @@
     </dialog>
 
     <div class="toast-region" id="toastRegion" aria-live="polite" aria-atomic="false"></div>
+
+    <div class="app-update-notice" id="appUpdateNotice" hidden role="status">
+      <span>词迹有新版本</span>
+      <button class="button button-small button-primary" id="updateAppButton" type="button">
+        立即更新
+      </button>
+    </div>
+
+    <div class="pwa-install-card" id="pwaInstallCard" hidden>
+      <div>
+        <strong>安装到桌面</strong>
+        <span>像 App 一样打开，已加载内容可离线使用。</span>
+      </div>
+      <button class="button button-small button-primary" id="installPwaButton" type="button">
+        安装
+      </button>
+      <button class="icon-button" id="dismissInstallButton" type="button" aria-label="关闭安装提示">×</button>
+    </div>
 
     <script src="./cloud-config.js"></script>
     <script type="module" src="./app.js"></script>

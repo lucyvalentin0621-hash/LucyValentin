@@ -109,6 +109,12 @@ const state = {
   renderedQuestionToken: "",
   speech: new SpeechService(),
   cloud: new CloudService(),
+  pwa: {
+    deferredPrompt: null,
+    registration: null,
+    currentVersion: "",
+    refreshing: false,
+  },
   initialized: false,
 };
 
@@ -128,6 +134,11 @@ const elements = {
   checkinStreak: $("#checkinStreak"),
   checkInButton: $("#checkInButton"),
   heroArt: $(".hero-art"),
+  appUpdateNotice: $("#appUpdateNotice"),
+  updateAppButton: $("#updateAppButton"),
+  pwaInstallCard: $("#pwaInstallCard"),
+  installPwaButton: $("#installPwaButton"),
+  dismissInstallButton: $("#dismissInstallButton"),
   recognizeForm: $("#recognizeForm"),
   singleWord: $("#singleWord"),
   addSingleButton: $("#addSingleButton"),
@@ -370,6 +381,140 @@ async function recordCheckin({ automatic = false } = {}) {
     toast(automatic ? "完成一轮，今日打卡成功。" : "今日打卡成功。");
   }
   return true;
+}
+
+function isStandaloneApp() {
+  return (
+    globalThis.matchMedia?.("(display-mode: standalone)")?.matches ||
+    globalThis.navigator.standalone === true
+  );
+}
+
+function hideInstallCard() {
+  elements.pwaInstallCard.hidden = true;
+}
+
+function showInstallCard() {
+  if (isStandaloneApp()) return;
+  if (!globalThis.matchMedia?.("(max-width: 820px)")?.matches) return;
+  try {
+    if (localStorage.getItem("vocab-install-dismissed") === "1") return;
+  } catch {
+    // Continue without persistence if storage is blocked.
+  }
+  elements.pwaInstallCard.hidden = false;
+}
+
+function showUpdateNotice() {
+  elements.appUpdateNotice.hidden = false;
+}
+
+async function checkAppVersion({ showNotice = true } = {}) {
+  try {
+    const response = await fetch(new URL("version.json", document.baseURI), {
+      cache: "no-store",
+    });
+    if (!response.ok) return;
+    const data = await response.json();
+    if (!data?.version) return;
+    state.pwa.currentVersion = String(data.version);
+    const previous = localStorage.getItem("vocab-app-version");
+    if (showNotice && previous && previous !== state.pwa.currentVersion) {
+      showUpdateNotice();
+    } else if (!previous) {
+      localStorage.setItem("vocab-app-version", state.pwa.currentVersion);
+    }
+  } catch {
+    // Offline or version check blocked: the current cached shell remains usable.
+  }
+}
+
+async function applyAppUpdate() {
+  elements.updateAppButton.disabled = true;
+  elements.updateAppButton.textContent = "正在更新…";
+  try {
+    localStorage.setItem("vocab-app-version", state.pwa.currentVersion);
+  } catch {
+    // Continue with reload even if localStorage is unavailable.
+  }
+  const waiting = state.pwa.registration?.waiting;
+  if (waiting) {
+    state.pwa.refreshing = true;
+    waiting.postMessage({ type: "SKIP_WAITING" });
+  } else {
+    await clearAppShellCache();
+    window.location.reload();
+  }
+}
+
+async function clearAppShellCache() {
+  const controller = navigator.serviceWorker?.controller;
+  if (!controller) return;
+  await new Promise((resolve) => {
+    const channel = new MessageChannel();
+    const timeout = setTimeout(resolve, 1200);
+    channel.port1.onmessage = () => {
+      clearTimeout(timeout);
+      resolve();
+    };
+    controller.postMessage({ type: "CLEAR_APP_CACHE" }, [channel.port2]);
+  });
+}
+
+async function installPwa() {
+  if (state.pwa.deferredPrompt) {
+    state.pwa.deferredPrompt.prompt();
+    await state.pwa.deferredPrompt.userChoice;
+    state.pwa.deferredPrompt = null;
+    hideInstallCard();
+    return;
+  }
+  if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+    window.alert("Safari 安装方法：点击底部分享按钮，然后选择“添加到主屏幕”。");
+    return;
+  }
+  toast("请打开浏览器菜单，选择“安装应用”或“添加到主屏幕”。", "info", 5200);
+}
+
+async function initializePWA() {
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    state.pwa.deferredPrompt = event;
+    showInstallCard();
+  });
+  window.addEventListener("appinstalled", () => {
+    state.pwa.deferredPrompt = null;
+    hideInstallCard();
+    toast("词迹已安装到桌面。");
+  });
+  setTimeout(showInstallCard, 2500);
+
+  if (!("serviceWorker" in navigator)) return;
+  try {
+    const registration = await navigator.serviceWorker.register(
+      new URL("sw.js", document.baseURI),
+      { scope: new URL("./", document.baseURI).pathname }
+    );
+    state.pwa.registration = registration;
+    if (registration.waiting && navigator.serviceWorker.controller) showUpdateNotice();
+    registration.addEventListener("updatefound", () => {
+      const worker = registration.installing;
+      if (!worker) return;
+      worker.addEventListener("statechange", () => {
+        if (worker.state === "installed" && navigator.serviceWorker.controller) {
+          showUpdateNotice();
+        }
+      });
+    });
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (state.pwa.refreshing) window.location.reload();
+    });
+    await registration.update().catch(() => {});
+    await checkAppVersion();
+    setInterval(() => checkAppVersion().catch(() => {}), 30 * 60 * 1000);
+  } catch {
+    // PWA support is an enhancement; the online application still works.
+  }
 }
 
 function debounce(fn, wait) {
@@ -2914,6 +3059,16 @@ function bindEvents() {
   });
   elements.retryFailedButton.addEventListener("click", retryFailedRecognition);
   elements.checkInButton.addEventListener("click", () => recordCheckin());
+  elements.installPwaButton.addEventListener("click", installPwa);
+  elements.dismissInstallButton.addEventListener("click", () => {
+    try {
+      localStorage.setItem("vocab-install-dismissed", "1");
+    } catch {
+      // Dismiss for the current page even when storage is unavailable.
+    }
+    hideInstallCard();
+  });
+  elements.updateAppButton.addEventListener("click", applyAppUpdate);
   elements.aiToggle.addEventListener("change", async () => {
     if (!state.cloud.signedIn) {
       elements.aiToggle.checked = false;
@@ -3086,6 +3241,7 @@ function bindEvents() {
 
 async function initialize() {
   bindEvents();
+  initializePWA().catch(() => {});
   try {
     await db.openDatabase();
     await loadAllData();

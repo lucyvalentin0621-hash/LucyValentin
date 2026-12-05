@@ -28,6 +28,9 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      - name: Generate build version
+        run: printf '{"version":"%s"}\n' "${GITHUB_SHA}" > public/version.json
+
       - name: Upload static site
         uses: actions/upload-pages-artifact@v3
         with:

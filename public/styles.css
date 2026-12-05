@@ -4149,3 +4149,83 @@ body::before {
     display: none;
   }
 }
+
+.app-update-notice {
+  position: fixed;
+  top: 76px;
+  right: 18px;
+  z-index: 90;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  color: white;
+  font-size: 11px;
+  background: rgba(28, 44, 39, 0.96);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(20, 34, 31, 0.2);
+  backdrop-filter: blur(14px);
+}
+
+.app-update-notice .button {
+  color: var(--green-dark);
+  background: var(--lime);
+  border-color: var(--lime);
+}
+
+.pwa-install-card {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 80;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 11px;
+  align-items: center;
+  width: min(430px, calc(100% - 36px));
+  padding: 13px;
+  background: rgba(255, 254, 249, 0.97);
+  border: 1px solid rgba(30, 45, 38, 0.13);
+  border-radius: 15px;
+  box-shadow: 0 20px 50px rgba(20, 34, 31, 0.2);
+  backdrop-filter: blur(16px);
+}
+
+.pwa-install-card strong,
+.pwa-install-card span {
+  display: block;
+}
+
+.pwa-install-card strong {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 500;
+}
+
+.pwa-install-card span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.pwa-install-card .icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+@media (max-width: 820px) {
+  .app-update-notice {
+    top: 64px;
+    right: 13px;
+    left: 13px;
+    justify-content: space-between;
+  }
+
+  .pwa-install-card {
+    right: 13px;
+    bottom: calc(122px + env(safe-area-inset-bottom));
+    left: 13px;
+    width: auto;
+  }
+}
