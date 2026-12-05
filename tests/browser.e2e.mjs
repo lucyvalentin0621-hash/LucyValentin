@@ -436,8 +436,18 @@ try {
   );
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
-  // A bilingual pair is saved locally without any AI network request.
   const aiCallsBeforeLocalImport = aiCalls;
+  await page.locator("#singleWord").fill("orange 苹果");
+  await page.locator("#addSingleButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#recognitionTitle")?.textContent === "检测到释义错误"
+  );
+  assert.equal(await page.locator("#libraryCount").textContent(), "0");
+  assert.match(await page.locator("#failureList").textContent(), /橙子/);
+  assert.equal(await page.locator("#singleWord").inputValue(), "orange 苹果");
+  assert.equal(aiCalls, aiCallsBeforeLocalImport);
+
+  // A correct bilingual pair is saved locally without any AI network request.
   await page.locator("#singleWord").fill("Apple 苹果");
   await page.locator("#addSingleButton").click();
   await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "本地录入完成");
@@ -512,6 +522,15 @@ try {
     .locator("#wordTableBody tr")
     .filter({ has: page.locator(".word-primary", { hasText: /^apple$/i }) });
   await appleRow.locator('[data-action="edit"]').click();
+  await page.locator("#editMeanings").fill("香蕉");
+  await page.locator("#saveWordEditButton").click();
+  await page.waitForFunction(() => !document.querySelector("#editWordDialog")?.open);
+  const wrongAppleRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^apple$/i }) });
+  await wrongAppleRow.locator('[data-action="validate"]').click();
+  await page.waitForFunction(() => document.querySelector("#editWordDialog")?.open === true);
+  assert.match(await page.locator("#editMeanings").inputValue(), /苹果/);
   await page.locator("#editMeanings").fill("苹果；苹果公司");
   await page.locator("#saveWordEditButton").click();
   await page.waitForFunction(() => !document.querySelector("#editWordDialog")?.open);

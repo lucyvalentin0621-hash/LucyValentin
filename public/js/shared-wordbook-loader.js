@@ -103,6 +103,25 @@ export async function loadSharedShard(manifest, index) {
   return shard;
 }
 
+export async function findSharedWord(metadata, wordKey) {
+  const key = String(wordKey ?? "").trim().toLocaleLowerCase("en-US");
+  if (!key || !metadata?.id) return null;
+  const manifest = await loadSharedManifest(metadata);
+  const shardIndex = Number(manifest.wordShards?.[key]);
+  if (!Number.isInteger(shardIndex) || shardIndex < 0) return null;
+  const shard = await loadSharedShard(manifest, shardIndex);
+  const word = shard.words.find(
+    (item) => String(item.key).toLocaleLowerCase("en-US") === key
+  );
+  return word
+    ? {
+        word,
+        bookId: metadata.id,
+        bookTitle: metadata.title,
+      }
+    : null;
+}
+
 export async function getCachedShardIndexes(bookId) {
   const entries = await getAllCachedWordbooks().catch(() => []);
   const prefix = `shard:${bookId}:`;

@@ -141,12 +141,12 @@
                 placeholder="apple 苹果；苹果公司&#10;environment 环境&#10;take off 起飞；脱下&#10;look forward to 期待；盼望"
               ></textarea>
               <p class="field-help">
-                支持英文在前或中文在前，例如“apple 苹果”或“苹果 apple”。每行必须有中文，重复英文会自动去重。
+                支持英文在前或中文在前，例如“apple 苹果”或“苹果 apple”。保存前会用内置词书核对释义；重复英文会自动去重。
               </p>
 
               <div class="local-mode-banner">
                 <strong>本地录入模式</strong>
-                <span>点击下面的“本地录入”只会写入当前浏览器，不连接 AI，不消耗 token。</span>
+                <span>释义先用雅思、DSE、四六级共享词书离线校验，再写入当前浏览器；不连接 AI，不消耗 token。</span>
               </div>
 
               <div class="ai-access-card">
@@ -199,7 +199,7 @@
 
             <div class="ai-notice" id="aiNotice" hidden>
               <strong>当前为纯本地录入模式</strong>
-              <p>中英词对录入、保存和抽背都可正常使用，不会消耗 AI token。只有你主动点击“AI 识别纯英文”时才需要配置 AI。</p>
+              <p>中英词对会先用内置词书校验，再保存到本机，不会消耗 AI token。只有你主动点击“AI 识别纯英文”时才需要配置 AI。</p>
             </div>
           </section>
 

@@ -7,6 +7,7 @@ import {
   getSharedWordbook,
 } from "./js/shared-wordbooks.js";
 import {
+  findSharedWord,
   loadAllSharedShards,
   loadRandomSharedShard,
   loadSharedManifest,
@@ -98,6 +99,7 @@ const state = {
   },
   recognition: null,
   recognizing: false,
+  localValidating: false,
   aiConfigured: null,
   healthError: false,
   lastApiError: "",
@@ -1245,10 +1247,92 @@ async function handleRecognizeSubmit(singleOnly = false) {
   }
 }
 
-function renderLocalImportStatus({ savedCount, unhandled, duplicateCount, error = "" }) {
+const LOCAL_VALIDATION_BOOK_IDS = new Set(["ielts", "dse", "cet4", "cet6"]);
+
+function setLocalImportBusy(busy) {
+  state.localValidating = busy;
+  elements.localImportButton.disabled = busy;
+  elements.addSingleButton.disabled = busy;
+  elements.localImportButton.textContent = busy ? "正在校验释义…" : "本地录入（0 token）";
+}
+
+function renderLocalValidationProgress(current, total, word) {
+  const percent = total ? Math.round((current / total) * 100) : 0;
+  elements.recognitionPanel.hidden = false;
+  elements.recognitionTitle.textContent = "正在校验中英释义";
+  elements.recognitionCounter.textContent = `${current} / ${total}`;
+  elements.recognitionProgress.setAttribute("aria-valuenow", String(percent));
+  elements.recognitionProgress.firstElementChild.style.width = `${percent}%`;
+  elements.recognitionMessage.textContent = `正在用内置共享词库核对“${word}”，不调用 AI，不消耗 token。`;
+  elements.failureList.hidden = true;
+  elements.retryFailedButton.hidden = true;
+}
+
+async function validateLocalEntry(entry) {
+  if (!navigator.onLine) {
+    return {
+      kind: "unverified",
+      entry,
+      reason: "当前离线",
+    };
+  }
+  for (const metadata of SHARED_WORDBOOKS) {
+    if (!LOCAL_VALIDATION_BOOK_IDS.has(metadata.id)) continue;
+    let reference;
+    try {
+      reference = await findSharedWord(metadata, entry.key);
+    } catch {
+      return {
+        kind: "unverified",
+        entry,
+        reason: "内置词书暂时无法读取",
+      };
+    }
+    if (!reference) continue;
+    const matchedMeaning = entry.meanings.find(
+      (meaning) => judgeChineseMeaning(reference.word.meanings, meaning).correct
+    );
+    return matchedMeaning
+      ? { kind: "valid", entry, reference }
+      : { kind: "mismatch", entry, reference };
+  }
+  return {
+    kind: "unverified",
+    entry,
+    reason: "内置词书未收录",
+  };
+}
+
+async function validateLocalEntries(entries) {
+  const validEntries = [];
+  const mismatches = [];
+  const unverified = [];
+  for (const [index, entry] of entries.entries()) {
+    renderLocalValidationProgress(index + 1, entries.length, entry.word);
+    const result = await validateLocalEntry(entry);
+    if (result.kind === "valid") validEntries.push(entry);
+    else if (result.kind === "mismatch") mismatches.push(result);
+    else {
+      unverified.push(result);
+      validEntries.push(entry);
+    }
+  }
+  return { validEntries, mismatches, unverified };
+}
+
+function renderLocalImportStatus({
+  savedCount,
+  unhandled,
+  duplicateCount,
+  mismatches = [],
+  unverifiedCount = 0,
+  error = "",
+}) {
   elements.recognitionPanel.hidden = false;
   clearElement(elements.failureList);
   elements.retryFailedButton.hidden = true;
+  const failureCount = unhandled.length + mismatches.length;
+  const processedCount = savedCount + failureCount;
   elements.recognitionProgress.setAttribute("aria-valuenow", error ? "0" : "100");
   elements.recognitionProgress.firstElementChild.style.width = error ? "0%" : "100%";
 
@@ -1260,14 +1344,39 @@ function renderLocalImportStatus({ savedCount, unhandled, duplicateCount, error 
     return;
   }
 
-  elements.recognitionTitle.textContent = "本地录入完成";
-  elements.recognitionCounter.textContent = `${savedCount} / ${savedCount}`;
+  elements.recognitionTitle.textContent =
+    failureCount || mismatches.length
+      ? savedCount
+        ? "本地录入部分完成"
+        : "检测到释义错误"
+      : "本地录入完成";
+  elements.recognitionCounter.textContent = `${savedCount} / ${processedCount || 0}`;
   const ignoredText = duplicateCount ? ` 已自动忽略 ${duplicateCount} 个重复英文词条。` : "";
   const pendingText = unhandled.length
     ? ` ${unhandled.length} 行缺少中文或格式有误，已保留在输入框中。`
     : "";
-  elements.recognitionMessage.textContent = `已保存 ${savedCount} 个中英词条，未调用 AI，消耗 0 token。${ignoredText}${pendingText}`;
-  elements.failureList.hidden = unhandled.length === 0;
+  const mismatchText = mismatches.length
+    ? ` ${mismatches.length} 个词条的中文释义与内置词库不一致，未保存；请按下方常见释义修改。`
+    : "";
+  const unverifiedText = unverifiedCount
+    ? ` ${unverifiedCount} 个词条未被内置词书收录，已按你填写的释义保存，但无法自动校验。`
+    : "";
+  const savedText = savedCount
+    ? `已保存 ${savedCount} 个中英词条，未调用 AI，消耗 0 token。`
+    : "没有保存词条。";
+  elements.recognitionMessage.textContent =
+    `${savedText}${mismatchText}${unverifiedText}${ignoredText}${pendingText}`.trim();
+  elements.failureList.hidden = failureCount === 0;
+  for (const mismatch of mismatches) {
+    elements.failureList.append(
+      element(
+        "div",
+        "failure-item",
+        `${mismatch.entry.rawLine}：与内置${mismatch.reference.bookTitle}的常见释义不一致。` +
+          `建议改为“${formatMeanings(mismatch.reference.word.meanings)}”。`
+      )
+    );
+  }
   for (const item of unhandled) {
     elements.failureList.append(
       element("div", "failure-item", `${item.rawLine}：${item.message}`)
@@ -1276,7 +1385,7 @@ function renderLocalImportStatus({ savedCount, unhandled, duplicateCount, error 
 }
 
 async function handleLocalImportSubmit(singleOnly = false) {
-  if (state.recognizing) {
+  if (state.recognizing || state.localValidating) {
     toast("当前批次仍在处理，请等待完成。");
     return;
   }
@@ -1313,29 +1422,63 @@ async function handleLocalImportSubmit(singleOnly = false) {
     return;
   }
 
-  const now = Date.now();
-  const records = [];
-  for (const entry of parsed.local) {
-    const existing = state.wordMap.get(entry.key);
-    records.push({
-      ...(existing || {}),
-      key: entry.key,
-      word: entry.word,
-      meanings: [...entry.meanings],
-      partOfSpeech: entry.partOfSpeech || existing?.partOfSpeech || "",
-      recognized: true,
-      source: "local",
-      manualOverride: true,
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-      recognizedAt: existing?.recognizedAt || now,
-      correctCount: Number(existing?.correctCount || 0),
-      wrongCount: Number(existing?.wrongCount || 0),
-      lastReviewedAt: existing?.lastReviewedAt || null,
-    });
-  }
-
+  setLocalImportBusy(true);
   try {
+    const { validEntries, mismatches, unverified } = await validateLocalEntries(parsed.local);
+    const remainingLines = [
+      ...unhandled.map((item) => item.rawLine),
+      ...mismatches.map((item) => item.entry.rawLine),
+    ];
+    const restoreRemainingLines = () => {
+      if (singleOnly) {
+        elements.singleWord.value = remainingLines[0] || "";
+      } else {
+        elements.singleWord.value = "";
+        elements.bulkWords.value = remainingLines.join("\n");
+      }
+    };
+
+    if (!validEntries.length) {
+      renderLocalImportStatus({
+        savedCount: 0,
+        unhandled,
+        duplicateCount: parsed.duplicates.length,
+        mismatches,
+        unverifiedCount: unverified.length,
+      });
+      restoreRemainingLines();
+      toast(
+        mismatches.length
+          ? `${mismatches.length} 个词条释义未通过校验，请修改后再试。`
+          : "没有可保存的中英词条。",
+        "error",
+        5200
+      );
+      return;
+    }
+
+    const now = Date.now();
+    const records = [];
+    for (const entry of validEntries) {
+      const existing = state.wordMap.get(entry.key);
+      records.push({
+        ...(existing || {}),
+        key: entry.key,
+        word: entry.word,
+        meanings: [...entry.meanings],
+        partOfSpeech: entry.partOfSpeech || existing?.partOfSpeech || "",
+        recognized: true,
+        source: "local",
+        manualOverride: true,
+        createdAt: existing?.createdAt || now,
+        updatedAt: now,
+        recognizedAt: existing?.recognizedAt || now,
+        correctCount: Number(existing?.correctCount || 0),
+        wrongCount: Number(existing?.wrongCount || 0),
+        lastReviewedAt: existing?.lastReviewedAt || null,
+      });
+    }
+
     await db.putWords(records);
     await refreshWordsFromDatabase();
     renderAll();
@@ -1344,10 +1487,19 @@ async function handleLocalImportSubmit(singleOnly = false) {
       savedCount: records.length,
       unhandled,
       duplicateCount: parsed.duplicates.length,
+      mismatches,
+      unverifiedCount: unverified.length,
     });
-    elements.singleWord.value = "";
-    elements.bulkWords.value = unhandled.map((item) => item.rawLine).join("\n");
-    toast(`已本地保存 ${records.length} 个中英词条，未消耗 AI token。`);
+    restoreRemainingLines();
+    if (mismatches.length) {
+      toast(
+        `已保存 ${records.length} 个词条，${mismatches.length} 个释义未通过校验。`,
+        "error",
+        5200
+      );
+    } else {
+      toast(`已本地保存 ${records.length} 个中英词条，未消耗 AI token。`);
+    }
   } catch (error) {
     renderLocalImportStatus({
       savedCount: 0,
@@ -1355,6 +1507,9 @@ async function handleLocalImportSubmit(singleOnly = false) {
       duplicateCount: parsed.duplicates.length,
       error: `写入 IndexedDB 失败：${error.message}`,
     });
+    toast("本地录入失败，请稍后重试。", "error");
+  } finally {
+    setLocalImportBusy(false);
   }
 }
 
@@ -1462,6 +1617,7 @@ function renderLibrary() {
     const actions = element("div", "row-actions");
     actions.append(
       rowAction("播放", "speak", word.key),
+      rowAction("校验释义", "validate", word.key),
       rowAction("修改释义", "edit", word.key),
       rowAction(word.recognized ? "重新识别" : "尝试识别", "rerecognize", word.key),
       rowAction("删除", "delete", word.key, "is-danger")
@@ -1499,12 +1655,51 @@ async function handleWordTableAction(event) {
     openEditDialog(key);
     return;
   }
+  if (action === "validate") {
+    await validateStoredWord(key);
+    return;
+  }
   if (action === "delete") {
     await deleteSingleWord(key);
     return;
   }
   if (action === "rerecognize") {
     await reRecognizeSingleWord(key);
+  }
+}
+
+async function validateStoredWord(key) {
+  const word = state.wordMap.get(key);
+  if (!word || state.localValidating) {
+    if (state.localValidating) toast("当前已有词条正在校验，请稍等。");
+    return;
+  }
+  state.localValidating = true;
+  try {
+    const result = await validateLocalEntry({
+      key: word.key,
+      word: word.word,
+      meanings: [...word.meanings],
+      rawLine: `${word.word} ${formatMeanings(word.meanings)}`,
+    });
+    if (result.kind === "valid") {
+      toast(`“${word.word}”的释义已通过内置词库校验。`);
+      return;
+    }
+    if (result.kind === "unverified") {
+      toast(`“${word.word}”未被内置词书收录，暂时无法自动校验。`, "info", 5200);
+      return;
+    }
+    toast(
+      `“${word.word}”的释义与常见释义不一致，已填入建议，请确认后保存。`,
+      "error",
+      6500
+    );
+    openEditDialog(key);
+    elements.editMeanings.value = formatMeanings(result.reference.word.meanings);
+    elements.editMeanings.focus();
+  } finally {
+    state.localValidating = false;
   }
 }
 
