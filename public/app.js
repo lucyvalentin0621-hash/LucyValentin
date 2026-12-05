@@ -19,6 +19,7 @@ import {
   formatMeanings,
   formatPercent,
   judgeAnswer,
+  judgeChineseMeaning,
   maskSourceLabel,
   mergeInputEntries,
   normalizeEnglishAnswer,
@@ -190,6 +191,7 @@ const elements = {
   submitAnswerButton: $("#submitAnswerButton"),
   skipQuestionButton: $("#skipQuestionButton"),
   answerFeedback: $("#answerFeedback"),
+  answerHint: $("#answerHint"),
   feedbackIcon: $("#feedbackIcon"),
   feedbackTitle: $("#feedbackTitle"),
   feedbackAnswer: $("#feedbackAnswer"),
@@ -2347,7 +2349,11 @@ function renderQuiz() {
     elements.submitAnswerButton.disabled = false;
     elements.skipQuestionButton.disabled = false;
     elements.answerInput.placeholder =
-      questionType === "en-zh" ? "输入任意一个正确的中文义项" : "输入英文拼写";
+      questionType === "en-zh" ? "输入中文意思，可写近义表达" : "输入英文拼写";
+    elements.answerHint.textContent =
+      questionType === "en-zh"
+        ? "支持义项、近义表达和中文标点；按 Enter 提交。"
+        : "按 Enter 提交；提交后可再次按 Enter 进入下一题。";
   }
   elements.nextQuestionButton.textContent = round.pending.length ? "下一题" : "查看本轮结果";
 
@@ -2364,7 +2370,9 @@ function renderFeedback(feedback) {
   elements.feedbackTitle.textContent = feedback.skipped
     ? "本题已跳过"
     : feedback.correct
-      ? "回答正确"
+      ? feedback.matchType === "synonym"
+        ? "回答正确 · 近义表达"
+        : "回答正确"
       : "回答错误";
   clearElement(elements.feedbackAnswer);
   const label = element("span", "", wrong ? "正确答案：" : "单词：");
@@ -2400,17 +2408,27 @@ async function submitCurrentAnswer(skipped = false) {
     elements.answerInput.focus();
     return;
   }
-  const correct = skipped
-    ? false
-    : judgeAnswer({
-        type: round.current.type,
-        word: word.word,
-        meanings: word.meanings,
-        answer,
-      });
+  const judgment =
+    skipped || round.current.type !== "en-zh"
+      ? {
+          correct: skipped
+            ? false
+            : judgeAnswer({
+                type: round.current.type,
+                word: word.word,
+                meanings: word.meanings,
+                answer,
+              }),
+          matchType: "none",
+          matchedMeaning: "",
+        }
+      : judgeChineseMeaning(word.meanings, answer);
+  const correct = judgment.correct;
   const feedback = {
     correct,
     skipped,
+    matchType: judgment.matchType,
+    matchedMeaning: judgment.matchedMeaning,
     type: round.current.type,
     userAnswer: answer,
     word: {
@@ -2433,6 +2451,7 @@ async function submitCurrentAnswer(skipped = false) {
     type: round.current.type,
     correct,
     skipped,
+    matchType: judgment.matchType,
     userAnswer: answer,
     answeredAt: Date.now(),
   });

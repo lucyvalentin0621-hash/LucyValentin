@@ -208,6 +208,166 @@ export function normalizeEnglishAnswer(answer) {
   return String(answer ?? "").trim().toLocaleLowerCase("en-US");
 }
 
+const CHINESE_SYNONYM_GROUPS = [
+  ["美丽", "漂亮", "好看"],
+  ["高兴", "开心", "快乐", "愉快", "喜悦"],
+  ["购买", "买", "采购"],
+  ["汽车", "轿车", "小汽车"],
+  ["计算机", "电脑"],
+  ["著名", "有名", "闻名"],
+  ["帮助", "帮忙", "协助"],
+  ["开始", "启动", "着手"],
+  ["结束", "终止", "完毕"],
+  ["完成", "做完"],
+  ["困难", "难题"],
+  ["错误", "不正确", "错"],
+  ["快速", "迅速", "快捷"],
+  ["安静", "寂静", "宁静"],
+  ["选择", "挑选", "选取"],
+  ["需要", "必需"],
+  ["允许", "准许", "许可"],
+  ["使用", "利用", "运用"],
+  ["保存", "储存", "存储"],
+  ["显示", "展示", "呈现"],
+  ["增加", "添加"],
+  ["提高", "提升", "改善", "改进"],
+  ["减少", "降低", "削减"],
+  ["认为", "觉得", "以为"],
+  ["告诉", "告知"],
+  ["寻找", "找", "寻求"],
+  ["旅行", "旅游", "游历"],
+  ["疾病", "病"],
+  ["孩子", "儿童", "小孩"],
+  ["建立", "创建", "设立"],
+  ["删除", "移除"],
+  ["改变", "更改", "变更"],
+  ["准时", "按时"],
+  ["突然", "忽然"],
+  ["经常", "常常", "时常"],
+  ["也许", "或许", "可能"],
+  ["非常", "十分", "很"],
+  ["巨大", "庞大"],
+  ["安全", "平安"],
+  ["价格", "价钱"],
+  ["速度", "速率"],
+  ["得到", "获得", "取得"],
+  ["保持", "维持"],
+  ["解释", "说明"],
+  ["描述", "描绘"],
+  ["生产", "制造"],
+  ["收到", "接收"],
+  ["发送", "寄出"],
+  ["记得", "记住"],
+  ["忘记", "忘掉"],
+  ["返回", "回来", "回去"],
+  ["到达", "抵达"],
+  ["离开", "离去"],
+  ["认识", "了解"],
+  ["知道", "明白"],
+  ["感激", "感谢"],
+  ["抱歉", "对不起"],
+  ["好", "好的", "不错"],
+];
+
+function normalizeChineseMeaning(value) {
+  let text = String(value ?? "")
+    .normalize("NFKC")
+    .trim()
+    .toLocaleLowerCase("zh-CN");
+  text = text.replace(
+    /[（(](?:n|v|vt|vi|adj|adv|prep|pron|conj|num|phr|正式|口语|书面|英式|美式|常用|复数|单数|比较级|最高级|尤指|通常)[^）)]*[）)]/giu,
+    ""
+  );
+  text = text.replace(/^(?:这个词|这个单词|该词|该单词|单词|它)(?:的)?/u, "");
+  text = text.replace(
+    /^(?:中文)?(?:意思|含义|释义)(?:是|为|指|表示)?[:：]?/u,
+    ""
+  );
+  text = text.replace(/^(?:意思是|含义是|中文是|指的是|指|表示|即|也就是)[:：]?/u, "");
+  text = text.replace(/(?:的意思|的含义)$/u, "");
+  text = text.replace(/[……⋯]+/gu, "");
+  text = text.replace(/某人|某物|某事|某地|某时/gu, "");
+  text = text.replace(/[\s\p{P}\p{S}]+/gu, "");
+  text = text.replace(/^(?:一种|一个|某个|某种|一项)/u, "");
+  text = text.replace(/(?:等等|等)$/u, "");
+  return text;
+}
+
+function chineseMeaningVariants(value) {
+  const normalized = normalizeChineseMeaning(value);
+  if (!normalized) return [];
+  const variants = new Set([normalized]);
+  const withoutParticle = normalized.replace(/的$/u, "");
+  if (withoutParticle.length >= 2) variants.add(withoutParticle);
+  for (const variant of [...variants]) {
+    const withoutMake = variant.replace(/^(?:使|让|令)/u, "");
+    if (withoutMake.length >= 2) variants.add(withoutMake);
+  }
+  return [...variants];
+}
+
+const CHINESE_SYNONYM_INDEX = new Map();
+for (const [index, group] of CHINESE_SYNONYM_GROUPS.entries()) {
+  for (const phrase of group) {
+    for (const variant of chineseMeaningVariants(phrase)) {
+      CHINESE_SYNONYM_INDEX.set(variant, `synonym-group-${index}`);
+    }
+  }
+}
+
+export function judgeChineseMeaning(meanings, answer) {
+  const submittedParts = String(answer ?? "")
+    .split(/[；;，,、/|\n]+/u)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  if (!submittedParts.length) {
+    return { correct: false, matchType: "none", matchedMeaning: "" };
+  }
+
+  const savedMeanings = parseMeaningList(meanings);
+  const savedVariants = new Map();
+  for (const meaning of savedMeanings) {
+    for (const variant of chineseMeaningVariants(meaning)) {
+      savedVariants.set(variant, meaning);
+    }
+  }
+
+  const submitted = submittedParts.map((part) => ({
+    part,
+    variants: chineseMeaningVariants(part),
+  }));
+  for (const item of submitted) {
+    for (const variant of item.variants) {
+      if (savedVariants.has(variant)) {
+        return {
+          correct: true,
+          matchType: "exact",
+          matchedMeaning: savedVariants.get(variant),
+        };
+      }
+    }
+  }
+
+  const savedCanonical = new Map();
+  for (const [variant, meaning] of savedVariants) {
+    savedCanonical.set(CHINESE_SYNONYM_INDEX.get(variant) || variant, meaning);
+  }
+  for (const item of submitted) {
+    for (const variant of item.variants) {
+      const canonical = CHINESE_SYNONYM_INDEX.get(variant) || variant;
+      if (savedCanonical.has(canonical)) {
+        return {
+          correct: true,
+          matchType: "synonym",
+          matchedMeaning: savedCanonical.get(canonical),
+        };
+      }
+    }
+  }
+
+  return { correct: false, matchType: "none", matchedMeaning: "" };
+}
+
 export function judgeAnswer({ type, word, meanings, answer }) {
   const rawAnswer = String(answer ?? "").trim();
   if (!rawAnswer) return false;
@@ -217,12 +377,7 @@ export function judgeAnswer({ type, word, meanings, answer }) {
   }
 
   if (type === "en-zh") {
-    const savedMeanings = parseMeaningList(meanings);
-    const submittedMeanings = String(rawAnswer)
-      .split(/[；;]/)
-      .map((item) => item.trim())
-      .filter(Boolean);
-    return submittedMeanings.some((submitted) => savedMeanings.includes(submitted));
+    return judgeChineseMeaning(meanings, rawAnswer).correct;
   }
 
   return false;

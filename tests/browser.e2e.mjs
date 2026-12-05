@@ -586,6 +586,7 @@ try {
       if (type === "en-zh") {
         if (key === "apple" && failApple) answer = "故意错误";
         else if (key === "apple") answer = "苹果公司";
+        else if (key === "beautiful") answer = "漂亮";
         else answer = WORDS[key].meanings[0];
       } else {
         answer = key === "don't" ? "DON'T" : word;
@@ -600,6 +601,9 @@ try {
         assert.match(await page.locator("#feedbackTitle").textContent(), /错误/);
       } else {
         assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
+        if (key === "beautiful" && type === "en-zh") {
+          assert.match(await page.locator("#feedbackTitle").textContent(), /近义表达/);
+        }
         const spokenAfter = await page.evaluate(() => window.__spoken.length);
         assert.ok(spokenAfter > spokenBefore, "A correct answer should play the word");
         if (type === "audio") observedSpoken = spokenAfter;

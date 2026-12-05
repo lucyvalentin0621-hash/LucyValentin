@@ -4,6 +4,7 @@ import {
   buildRoundQueue,
   formatMeanings,
   judgeAnswer,
+  judgeChineseMeaning,
   mergeInputEntries,
   parseBilingualInput,
   parseInputText,
@@ -152,6 +153,23 @@ test("Chinese answers accept any saved meaning and both semicolon styles", () =>
     judgeAnswer({ type: "en-zh", word: "apple", meanings: word.meanings, answer: "水果" }),
     false
   );
+});
+
+test("Chinese answers accept normalized wording and common synonyms without substring false positives", () => {
+  assert.deepEqual(judgeChineseMeaning(["美丽的"], "漂亮"), {
+    correct: true,
+    matchType: "synonym",
+    matchedMeaning: "美丽的",
+  });
+  assert.equal(judgeChineseMeaning(["高兴"], "它的意思是开心").correct, true);
+  assert.equal(judgeChineseMeaning(["购买"], "买").correct, true);
+  assert.equal(judgeChineseMeaning(["起飞", "脱下"], "错误、脱下").correct, true);
+  assert.equal(judgeChineseMeaning(["使……感动"], "使感动").correct, true);
+  assert.equal(judgeChineseMeaning(["目的"], "目").correct, false);
+  assert.equal(judgeChineseMeaning(["目的地"], "目的").correct, false);
+  assert.equal(judgeChineseMeaning(["苹果"], "苹果公司").correct, false);
+  assert.equal(judgeChineseMeaning(["苹果树"], "苹果").correct, false);
+  assert.equal(judgeChineseMeaning(["环境"], "环境问题").correct, false);
 });
 
 test("meaning helpers normalize separators and semicolon arrays", () => {
