@@ -39,10 +39,9 @@ APP_ORIGIN=https://你的用户名.github.io/仓库名
 ## 以后修改
 
 1. 在本机修改 `E:\english-vocab-trainer`。
-2. 打开 GitHub Desktop。
-3. 填写提交说明，点击 `Commit to main`。
-4. 点击 `Push origin`。
-5. GitHub Actions 会自动重新部署。
+2. 双击 `更新GitHub网站.cmd`。
+3. 脚本会自动提交并推送到 GitHub。
+4. GitHub Actions 会自动重新部署。
 
 不需要每次手动上传 ZIP，也不会按 Netlify 的 Drop 次数消耗 credits。
 
