@@ -12,6 +12,53 @@ import {
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
+function parseColor(value) {
+  const hex = String(value).match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    return [
+      Number.parseInt(hex[1].slice(0, 2), 16),
+      Number.parseInt(hex[1].slice(2, 4), 16),
+      Number.parseInt(hex[1].slice(4, 6), 16),
+      1,
+    ];
+  }
+  const match = String(value).match(
+    /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i
+  );
+  if (!match) throw new Error(`Unsupported color: ${value}`);
+  return [
+    Number(match[1]),
+    Number(match[2]),
+    Number(match[3]),
+    match[4] === undefined ? 1 : Number(match[4]),
+  ];
+}
+
+function composite(foreground, background) {
+  const fg = parseColor(foreground);
+  const bg = parseColor(background);
+  return [
+    fg[0] * fg[3] + bg[0] * (1 - fg[3]),
+    fg[1] * fg[3] + bg[1] * (1 - fg[3]),
+    fg[2] * fg[3] + bg[2] * (1 - fg[3]),
+    1,
+  ];
+}
+
+function luminance(color) {
+  const [r, g, b] = color.slice(0, 3).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(a, b) {
+  const first = luminance(parseColor(a));
+  const second = luminance(parseColor(b));
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
 test("daily themes are unique, complete and use bundled licensed backgrounds", () => {
   assert.ok(DAILY_THEMES.length >= 14);
   assert.equal(new Set(DAILY_THEMES.map((theme) => theme.id)).size, DAILY_THEMES.length);
@@ -50,4 +97,23 @@ test("theme rotation visits every theme without repeating consecutively", () => 
     current = next;
   }
   assert.equal(visited.size, DAILY_THEMES.length);
+});
+
+test("every theme keeps title, body and accent text above WCAG AA", () => {
+  for (const theme of DAILY_THEMES) {
+    const card = composite(theme.cardColor, theme.fallbackColor);
+    for (const color of [theme.titleColor, theme.textColor, theme.mutedColor]) {
+      assert.ok(
+        contrast(
+          `rgb(${card[0]},${card[1]},${card[2]})`,
+          color
+        ) >= 4.5,
+        `${theme.id} contrast ${color}`
+      );
+    }
+    assert.ok(
+      contrast(theme.accentColor, theme.accentText) >= 4.5,
+      `${theme.id} accent contrast`
+    );
+  }
 });

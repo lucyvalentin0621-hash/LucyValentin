@@ -293,7 +293,7 @@ node --test
 本次交付执行结果：
 
 ```text
-31 tests passed, 0 failed
+32 tests passed, 0 failed
 ```
 
 覆盖中英词对解析、本地录入、输入清洗、大小写去重、英文严格拼写、中文多义项、间隔复习、每日主题日期稳定性与相邻日轮换、自动同步开关、冲突义项与分组合并、AI 严格 JSON 校验、格式错误自动重试、超时错误，以及真实启动 Node 服务并通过本地 OpenAI-compatible mock 服务完成 HTTP 代理测试。
