@@ -459,6 +459,8 @@ function preloadTheme(theme) {
 
 function renderThemeDialog() {
   clearElement(elements.themePreviewGrid);
+  const previewUsesMobile =
+    globalThis.matchMedia?.("(max-width: 820px)")?.matches;
   for (const theme of DAILY_THEMES) {
     const button = element("button", "theme-preview-card");
     button.type = "button";
@@ -466,10 +468,17 @@ function renderThemeDialog() {
     button.classList.toggle("is-active", theme.id === state.theme.activeId);
     button.style.setProperty(
       "--preview-image",
-      `url("${new URL(theme.backgroundDesktop, document.baseURI).href}")`
+      `url("${new URL(
+        previewUsesMobile ? theme.backgroundMobile : theme.backgroundDesktop,
+        document.baseURI
+      ).href}")`
     );
     button.style.setProperty("--preview-accent", theme.accentColor);
     button.style.setProperty("--preview-title", theme.titleColor);
+    button.setAttribute(
+      "aria-label",
+      `${theme.name}，${theme.category}，${theme.attribution.author} 摄影`
+    );
     button.append(
       element("strong", "", theme.name),
       element("span", "", theme.id === state.theme.dailyId ? "今日默认" : "预览")
@@ -484,9 +493,17 @@ function renderThemeDialog() {
     link.href = active.attribution.source;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+    const licenseLink = element("a", "", "查看授权");
+    licenseLink.href = active.attribution.licenseUrl;
+    licenseLink.target = "_blank";
+    licenseLink.rel = "noopener noreferrer";
     elements.themeAttribution.append(
       link,
-      document.createTextNode(` · ${active.attribution.license}`)
+      document.createTextNode(
+        ` · ${active.location} · ${active.attribution.license}`
+      ),
+      document.createTextNode(" · "),
+      licenseLink
     );
   }
 }
@@ -500,12 +517,19 @@ function applyTheme(theme, { manual = false, persistPreference = true } = {}) {
   document.body.dataset.theme = theme.id;
   document.body.dataset.themeStyle = theme.decoration;
   document.body.style.setProperty("--theme-fallback", theme.fallbackColor);
+  document.body.style.setProperty(
+    "--theme-fallback-gradient",
+    theme.fallbackGradient || theme.fallbackColor
+  );
   document.body.style.setProperty("--theme-card", theme.cardColor);
   document.body.style.setProperty("--theme-title", theme.titleColor);
   document.body.style.setProperty("--theme-text", theme.textColor);
   document.body.style.setProperty("--theme-muted", theme.mutedColor);
   document.body.style.setProperty("--theme-accent", theme.accentColor);
   document.body.style.setProperty("--theme-accent-text", theme.accentText);
+  document.body.style.setProperty("--home-overlay", theme.homeOverlay || "");
+  document.body.style.setProperty("--theme-focus-desktop", theme.desktopFocus || "center");
+  document.body.style.setProperty("--theme-focus-mobile", theme.mobileFocus || "center");
   elements.themeBackdropImage.hidden = false;
   elements.themeBackdropImage.classList.remove("is-loaded");
   elements.themeBackdropImage.onload = () => {
@@ -524,7 +548,8 @@ function applyTheme(theme, { manual = false, persistPreference = true } = {}) {
     elements.heroArt.src = new URL("art/journey-landscape.svg", document.baseURI).href;
   };
   elements.heroArt.src = new URL(background, document.baseURI).href;
-  elements.heroArt.style.objectPosition = "center";
+  elements.heroArt.style.objectPosition = "";
+  elements.themeBackdropImage.style.objectPosition = "";
   elements.dailyThemeLabel.textContent = theme.name;
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) themeMeta.content = theme.fallbackColor;

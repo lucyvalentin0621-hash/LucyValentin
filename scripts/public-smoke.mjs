@@ -20,7 +20,11 @@ const browser = await chromium.launch({
     "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   headless: true,
 });
-const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+const viewportWidth = Number(process.env.VIEWPORT_WIDTH || 390);
+const viewportHeight = Number(process.env.VIEWPORT_HEIGHT || 844);
+const page = await browser.newPage({
+  viewport: { width: viewportWidth, height: viewportHeight },
+});
 const errors = [];
 page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
 page.on("console", (message) => {

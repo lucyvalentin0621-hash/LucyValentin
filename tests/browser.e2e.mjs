@@ -574,8 +574,8 @@ try {
 
   // Themes stay stable during the day, can be previewed manually, and restore cleanly.
   await page.locator("#themeButton").click();
-  assert.equal(await page.locator(".theme-preview-card").count(), 14);
-  assert.equal(await page.locator("#themeAttribution a").count(), 1);
+  assert.equal(await page.locator(".theme-preview-card").count(), 30);
+  assert.equal(await page.locator("#themeAttribution a").count(), 2);
   const dailyThemeId = await page.evaluate(() => document.body.dataset.theme);
   const alternateTheme = page.locator(".theme-preview-card:not(.is-active)").first();
   const alternateThemeId = await alternateTheme.getAttribute("data-theme-id");

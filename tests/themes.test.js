@@ -59,11 +59,31 @@ function contrast(a, b) {
   return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
 }
 
-test("daily themes are unique, complete and use bundled licensed backgrounds", () => {
-  assert.ok(DAILY_THEMES.length >= 14);
+test("daily themes are 30 complete bundled Pexels photographs", () => {
+  assert.ok(DAILY_THEMES.length >= 30);
   assert.equal(new Set(DAILY_THEMES.map((theme) => theme.id)).size, DAILY_THEMES.length);
+  assert.equal(
+    new Set(DAILY_THEMES.map((theme) => theme.backgroundDesktop)).size,
+    DAILY_THEMES.length
+  );
+  const categories = new Set(DAILY_THEMES.map((theme) => theme.category));
+  for (const category of [
+    "street-life",
+    "city-street",
+    "market",
+    "daily-life",
+    "transport",
+    "night-city",
+    "nature",
+  ]) {
+    assert.equal(categories.has(category), true, `missing ${category}`);
+  }
+  assert.ok(new Set(DAILY_THEMES.map((theme) => theme.photoStyle)).size >= 10);
   for (const theme of DAILY_THEMES) {
     assert.ok(theme.name);
+    assert.ok(theme.category);
+    assert.ok(theme.photoStyle);
+    assert.ok(theme.location);
     assert.ok(theme.cardColor);
     assert.ok(theme.titleColor);
     assert.ok(theme.textColor);
@@ -71,8 +91,13 @@ test("daily themes are unique, complete and use bundled licensed backgrounds", (
     assert.ok(theme.backgroundDesktop);
     assert.ok(theme.backgroundMobile);
     assert.ok(theme.attribution.author);
-    assert.match(theme.attribution.source, /^https:\/\//);
-    assert.equal(existsSync(path.join(rootDir, "public", theme.background)), true);
+    assert.match(theme.attribution.source, /^https:\/\/www\.pexels\.com\/photo\/\d+\/$/);
+    assert.match(theme.attribution.licenseUrl, /^https:\/\/www\.pexels\.com\/license\/$/);
+    assert.equal(theme.attribution.downloadedAt, "2026-12-07");
+    assert.match(theme.desktopFocus, /^\d{1,3}% \d{1,3}%$/);
+    assert.match(theme.mobileFocus, /^\d{1,3}% \d{1,3}%$/);
+    assert.equal(existsSync(path.join(rootDir, "public", theme.backgroundDesktop)), true);
+    assert.equal(existsSync(path.join(rootDir, "public", theme.backgroundMobile)), true);
   }
 });
 
@@ -97,6 +122,24 @@ test("theme rotation visits every theme without repeating consecutively", () => 
     current = next;
   }
   assert.equal(visited.size, DAILY_THEMES.length);
+});
+
+test("thirty consecutive days use every photograph once and never repeat adjacent days", () => {
+  const start = Date.UTC(2026, 0, 1);
+  const seen = new Set();
+  let previous = "";
+  for (let offset = 0; offset < 30; offset += 1) {
+    const date = new Date(start + offset * 86_400_000);
+    const key = date.toISOString().slice(0, 10);
+    const theme = themeForDate(key);
+    assert.notEqual(theme.backgroundDesktop, previous, `${key} repeated adjacent photo`);
+    assert.equal(seen.has(theme.backgroundDesktop), false, `${key} repeated a photo`);
+    seen.add(theme.backgroundDesktop);
+    previous = theme.backgroundDesktop;
+  }
+  assert.equal(seen.size, DAILY_THEMES.length);
+  const nextDay = new Date(start + 30 * 86_400_000).toISOString().slice(0, 10);
+  assert.notEqual(themeForDate(nextDay).backgroundDesktop, previous);
 });
 
 test("every theme keeps title, body and accent text above WCAG AA", () => {

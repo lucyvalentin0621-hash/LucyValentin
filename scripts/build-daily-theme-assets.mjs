@@ -22,6 +22,79 @@ const photoThemes = [
   ["snow-poetry", "snow-branch.webp"],
 ];
 
+const pexelsThemes = [
+  ["lake-moraine-01", "417074", "50% 50%", "54% 48%"],
+  ["morning-market-02", "32444393", "50% 45%", "54% 42%"],
+  ["old-town-03", "20053542", "50% 48%", "56% 42%"],
+  ["waterfall-04", "210186", "50% 46%", "58% 45%"],
+  ["market-vegetables-05", "14482961", "54% 50%", "58% 46%"],
+  ["cafe-outdoor-06", "30858979", "50% 50%", "52% 48%"],
+  ["dubai-fog-07", "325185", "50% 46%", "54% 43%"],
+  ["old-town-08", "6459923", "50% 48%", "56% 45%"],
+  ["market-food-09", "36379351", "52% 46%", "54% 43%"],
+  ["mountain-stars-10", "355465", "50% 45%", "52% 42%"],
+  ["night-neon-11", "30315838", "50% 48%", "55% 45%"],
+  ["old-town-12", "1666025", "50% 46%", "55% 43%"],
+  ["lake-panorama-13", "358482", "50% 50%", "52% 48%"],
+  ["rain-street-14", "6450736", "50% 48%", "54% 45%"],
+  ["green-railway-15", "34950", "50% 50%", "53% 48%"],
+  ["old-town-16", "37505438", "50% 45%", "55% 42%"],
+  ["night-pizzeria-17", "30129374", "50% 50%", "54% 48%"],
+  ["autumn-path-18", "1591447", "50% 45%", "51% 42%"],
+  ["old-town-19", "3049347", "50% 44%", "54% 41%"],
+  ["rain-traffic-20", "12361774", "50% 48%", "52% 46%"],
+  ["market-grapes-21", "12956002", "50% 50%", "54% 47%"],
+  ["shop-flower-22", "31979031", "50% 46%", "53% 43%"],
+  ["market-aerial-23", "14336999", "50% 52%", "50% 50%"],
+  ["night-rain-24", "19765661", "50% 46%", "54% 43%"],
+  ["cafe-street-25", "16776926", "50% 50%", "52% 48%"],
+  ["railway-street-26", "11495691", "50% 46%", "54% 44%"],
+  ["station-bw-27", "26977312", "50% 48%", "54% 45%"],
+  ["station-people-28", "10151451", "50% 46%", "54% 43%"],
+  ["subway-bw-29", "2913522", "50% 48%", "54% 45%"],
+  ["station-street-30", "2887920", "50% 46%", "54% 43%"],
+];
+
+function focusPercent(value) {
+  return Number.parseFloat(String(value).split("%")[0]) / 100;
+}
+
+async function renderThemeImage(page, dataUrl, width, height, focus) {
+  return page.evaluate(
+    async ({ url, targetWidth, targetHeight, focusX, focusY }) => {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = targetWidth;
+      canvas.height = targetHeight;
+      const context = canvas.getContext("2d");
+      const targetRatio = targetWidth / targetHeight;
+      const sourceRatio = image.naturalWidth / image.naturalHeight;
+      let sx = 0;
+      let sy = 0;
+      let sw = image.naturalWidth;
+      let sh = image.naturalHeight;
+      if (sourceRatio > targetRatio) {
+        sw = sh * targetRatio;
+        sx = Math.max(0, (image.naturalWidth - sw) * focusX);
+      } else {
+        sh = sw / targetRatio;
+        sy = Math.max(0, (image.naturalHeight - sh) * focusY);
+      }
+      context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL("image/webp", 0.82);
+    },
+    {
+      url: dataUrl,
+      targetWidth: width,
+      targetHeight: height,
+      focusX: focusPercent(focus[0]),
+      focusY: focusPercent(focus[1]),
+    }
+  );
+}
+
 async function buildPhotoThemes() {
   const { chromium } = await import(pathToFileURL(path.join(playwrightPath, "index.mjs")).href);
   const browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
@@ -33,30 +106,79 @@ async function buildPhotoThemes() {
       const source = path.join(publicDir, "art", "daily", file);
       await copyFile(source, path.join(dir, "desktop.webp"));
       const dataUrl = `data:image/webp;base64,${(await readFile(source)).toString("base64")}`;
-      const mobileDataUrl = await page.evaluate(async (url) => {
-        const image = new Image();
-        image.src = url;
-        await image.decode();
-        const canvas = document.createElement("canvas");
-        canvas.width = 900;
-        canvas.height = 1400;
-        const context = canvas.getContext("2d");
-        const targetRatio = canvas.width / canvas.height;
-        const sourceRatio = image.naturalWidth / image.naturalHeight;
-        let sx = 0;
-        let sy = 0;
-        let sw = image.naturalWidth;
-        let sh = image.naturalHeight;
-        if (sourceRatio > targetRatio) {
-          sw = sh * targetRatio;
-          sx = (image.naturalWidth - sw) / 2;
-        } else {
-          sh = sw / targetRatio;
-          sy = Math.max(0, (image.naturalHeight - sh) * 0.4);
-        }
-        context.drawImage(image, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-        return canvas.toDataURL("image/webp", 0.82);
-      }, dataUrl);
+      const desktopDataUrl = await renderThemeImage(
+        page,
+        dataUrl,
+        1600,
+        1000,
+        ["50%", "50%"]
+      );
+      const mobileDataUrl = await renderThemeImage(
+        page,
+        dataUrl,
+        900,
+        1400,
+        ["50%", "45%"]
+      );
+      await writeFile(
+        path.join(dir, "desktop.webp"),
+        Buffer.from(desktopDataUrl.split(",")[1], "base64")
+      );
+      await writeFile(
+        path.join(dir, "mobile.webp"),
+        Buffer.from(mobileDataUrl.split(",")[1], "base64")
+      );
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+async function buildPexelsThemes() {
+  const { chromium } = await import(pathToFileURL(path.join(playwrightPath, "index.mjs")).href);
+  const browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
+  const page = await browser.newPage();
+  try {
+    for (const [id, photoId, desktopFocus, mobileFocus] of pexelsThemes) {
+      const dir = path.join(themesDir, id);
+      await mkdir(dir, { recursive: true });
+      const sourceUrls = [
+        `https://images.pexels.com/photos/${photoId}/pexels-photo-${photoId}.jpeg?auto=compress&cs=tinysrgb&w=1920`,
+        `https://images.pexels.com/photos/${photoId}/pexels-photo.jpg?auto=compress&cs=tinysrgb&w=1920`,
+      ];
+      let response;
+      for (const sourceUrl of sourceUrls) {
+        response = await fetch(sourceUrl, {
+          headers: { "User-Agent": "VocabTrail/1.0 educational project" },
+        });
+        if (response.ok) break;
+      }
+      if (!response?.ok) {
+        throw new Error(`Pexels photo ${photoId} failed: ${response?.status || "network"}`);
+      }
+      const dataUrl = `data:image/jpeg;base64,${Buffer.from(
+        await response.arrayBuffer()
+      ).toString("base64")}`;
+      const [desktopX, desktopY] = desktopFocus.split(" ");
+      const [mobileX, mobileY] = mobileFocus.split(" ");
+      const desktopDataUrl = await renderThemeImage(
+        page,
+        dataUrl,
+        1600,
+        1000,
+        [desktopX, desktopY]
+      );
+      const mobileDataUrl = await renderThemeImage(
+        page,
+        dataUrl,
+        900,
+        1400,
+        [mobileX, mobileY]
+      );
+      await writeFile(
+        path.join(dir, "desktop.webp"),
+        Buffer.from(desktopDataUrl.split(",")[1], "base64")
+      );
       await writeFile(
         path.join(dir, "mobile.webp"),
         Buffer.from(mobileDataUrl.split(",")[1], "base64")
@@ -133,6 +255,5 @@ async function buildVectorThemes() {
   }
 }
 
-await buildPhotoThemes();
-await buildVectorThemes();
-console.log(`Built ${photoThemes.length + vectorThemes.length} daily themes.`);
+await buildPexelsThemes();
+console.log(`Built ${pexelsThemes.length} daily photography themes.`);
