@@ -448,13 +448,20 @@ function manualThemeForDate(dateKey) {
 
 function preloadTheme(theme) {
   if (!theme) return;
-  const image = new Image();
-  image.src = new URL(
-    globalThis.matchMedia?.("(max-width: 820px)")?.matches
-      ? theme.backgroundMobile
-      : theme.backgroundDesktop,
-    document.baseURI
-  ).href;
+  const preload = () => {
+    const image = new Image();
+    image.src = new URL(
+      globalThis.matchMedia?.("(max-width: 820px)")?.matches
+        ? theme.backgroundMobile
+        : theme.backgroundDesktop,
+      document.baseURI
+    ).href;
+  };
+  if (typeof globalThis.requestIdleCallback === "function") {
+    globalThis.requestIdleCallback(preload, { timeout: 2500 });
+  } else {
+    globalThis.setTimeout(preload, 800);
+  }
 }
 
 function renderThemeDialog() {
