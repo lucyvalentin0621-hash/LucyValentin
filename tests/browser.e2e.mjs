@@ -434,6 +434,10 @@ try {
   await page.waitForFunction(
     () => document.querySelector("#serviceStateText")?.textContent === "本地"
   );
+  assert.equal(await page.locator("#view-home").isVisible(), true);
+  assert.equal(await page.locator("#view-library").isVisible(), false);
+  assert.match(await page.locator("#startLearningButton").textContent(), /添加第一组单词/);
+  await page.locator('[data-view="library"]').click();
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
   const aiCallsBeforeLocalImport = aiCalls;
@@ -505,9 +509,11 @@ try {
     )
   );
   await page.locator('[data-close-dialog="accountDialog"]').click();
+  await page.locator('[data-view="home"]').click();
   await page.locator("#checkInButton").click();
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
   assert.match(await page.locator("#checkinStreak").textContent(), /连续 1 天/);
+  await page.locator('[data-view="library"]').click();
   await page.locator(".switch-control").click();
   await page.waitForFunction(() => document.querySelector("#aiToggle")?.checked === true);
   await page.waitForFunction(() =>
@@ -547,10 +553,28 @@ try {
   assert.match(await page.locator("#wordTableBody").textContent(), /look forward to/);
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
   assert.equal(await page.evaluate(() => document.body.dataset.theme), stableThemeId);
+  await page.locator('[data-view="home"]').click();
+  assert.equal(await page.locator("#view-home").isVisible(), true);
+  assert.match(await page.locator("#homeGroupLabel").textContent(), /全部分组/);
+  await page.locator("#startLearningButton").click();
+  assert.equal(await page.locator("#view-study").isVisible(), true);
+  if (process.env.CAPTURE_MEMORY) {
+    await page.waitForTimeout(400);
+    await page.screenshot({
+      path: path.join(rootDir, "test-results", "classify-desktop.png"),
+      fullPage: true,
+    });
+  }
+  await page.goBack();
+  assert.equal(await page.locator("#view-home").isVisible(), true);
+  await page.locator("#startLearningButton").click();
+  await page.locator("#classifyBackHomeButton").click();
+  assert.equal(await page.locator("#view-home").isVisible(), true);
+  await page.locator('[data-view="library"]').click();
 
   // Themes stay stable during the day, can be previewed manually, and restore cleanly.
   await page.locator("#themeButton").click();
-  assert.equal(await page.locator(".theme-preview-card").count(), 7);
+  assert.equal(await page.locator(".theme-preview-card").count(), 14);
   assert.equal(await page.locator("#themeAttribution a").count(), 1);
   const dailyThemeId = await page.evaluate(() => document.body.dataset.theme);
   const alternateTheme = page.locator(".theme-preview-card:not(.is-active)").first();
@@ -712,6 +736,10 @@ try {
   await page.locator("#roundResult").waitFor({ state: "visible" });
   assert.match(await page.locator("#resultScope").textContent(), /四级词汇/);
   assert.match(await page.locator("#resultScope").textContent(), /复习清单/);
+  await page.locator("#resultHomeButton").click();
+  assert.equal(await page.locator("#view-home").isVisible(), true);
+  assert.match(await page.locator("#homeGroupLabel").textContent(), /四级词汇/);
+  assert.equal(await page.locator("#resumeLearningButton").isVisible(), true);
 
   await page.locator('[data-view="library"]').click();
   await page.locator("#manageGroupsButton").click();
@@ -788,9 +816,8 @@ try {
   const remoteConflict = cloudRecords.get(conflictRecordKey);
   remoteConflict.payload = { ...remoteConflict.payload, meanings: ["云端义"] };
   remoteConflict.updated_at = Date.now() + 5000;
-  await page.evaluate(() => window.scrollTo(0, 180));
-  const syncScrollBefore = await page.evaluate(() => window.scrollY);
   await page.locator("#accountButton").click();
+  const syncScrollBefore = await page.evaluate(() => window.scrollY);
   await page.locator("#syncNowButton").click();
   await page.locator('[data-close-dialog="accountDialog"]').click();
   await page.locator("#syncConflictBanner").waitFor({ state: "visible" });
@@ -905,7 +932,7 @@ try {
   await page.locator('[data-view="study"]').click();
 
   async function ensureStudyView() {
-    if (await page.locator("#view-study").getAttribute("hidden")) {
+    if (!(await page.locator("#view-study").isVisible())) {
       await page.locator('[data-view="study"]').click();
     }
   }
@@ -1144,6 +1171,14 @@ try {
   );
   assert.equal(await secondPage.locator("#aiToggle").isChecked(), true);
   await secondPage.locator('[data-close-dialog="accountDialog"]').click();
+  await secondPage.evaluate(() => window.scrollTo(0, 0));
+  if (process.env.CAPTURE_MEMORY) {
+    await secondPage.screenshot({
+      path: path.join(rootDir, "test-results", "home-mobile.png"),
+      fullPage: true,
+    });
+  }
+  await secondPage.locator('[data-view="library"]').click();
   assert.match(
     await secondPage.locator("#libraryGroupFilter").textContent(),
     /复习组/

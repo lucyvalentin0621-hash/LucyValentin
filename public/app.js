@@ -191,6 +191,14 @@ const elements = {
   checkinStreak: $("#checkinStreak"),
   checkInButton: $("#checkInButton"),
   heroArt: $(".hero-art"),
+  homeGreeting: $("#homeGreeting"),
+  homeGroupLabel: $("#homeGroupLabel"),
+  homeTodayLearned: $("#homeTodayLearned"),
+  homeStreak: $("#homeStreak"),
+  startLearningButton: $("#startLearningButton"),
+  chooseGroupButton: $("#chooseGroupButton"),
+  homeLibraryButton: $("#homeLibraryButton"),
+  resumeLearningButton: $("#resumeLearningButton"),
   appUpdateNotice: $("#appUpdateNotice"),
   updateAppButton: $("#updateAppButton"),
   pwaInstallCard: $("#pwaInstallCard"),
@@ -241,6 +249,16 @@ const elements = {
   quizPoolCount: $("#quizPoolCount"),
   quizScopeSection: $("#quizScopeSection"),
   quizGroupPicker: $("#quizGroupPicker"),
+  classifyWrongButton: $("#classifyWrongButton"),
+  classifyScopeLabel: $("#classifyScopeLabel"),
+  classificationGroupList: $("#classificationGroupList"),
+  classifyBackHomeButton: $("#classifyBackHomeButton"),
+  classifyLibraryButton: $("#classifyLibraryButton"),
+  quizStageMount: $("#quizStageMount"),
+  quizBackClassifyButton: $("#quizBackClassifyButton"),
+  quizBackHomeButton: $("#quizBackHomeButton"),
+  quizTopClassifyButton: $("#quizTopClassifyButton"),
+  quizTopHomeButton: $("#quizTopHomeButton"),
   memorizeWordbook: $("#memorizeWordbook"),
   memorizeCount: $("#memorizeCount"),
   startMemorizeButton: $("#startMemorizeButton"),
@@ -310,6 +328,7 @@ const elements = {
   resultScope: $("#resultScope"),
   restartRoundButton: $("#restartRoundButton"),
   reviewWrongButton: $("#reviewWrongButton"),
+  resultHomeButton: $("#resultHomeButton"),
   sessionList: $("#sessionList"),
   sessionEmpty: $("#sessionEmpty"),
   difficultList: $("#difficultList"),
@@ -1118,7 +1137,6 @@ async function handleCloudLogin(event) {
     await state.cloud.signIn(elements.loginEmail.value, elements.loginPassword.value);
     elements.loginPassword.value = "";
     await reloadAfterCloudChange();
-    toast("登录成功，词库和学习记录已开始同步。");
   } catch (error) {
     elements.loginError.textContent = error.message;
     elements.loginError.hidden = false;
@@ -1135,7 +1153,6 @@ async function handleCloudSync() {
   try {
     const result = await state.cloud.syncNow({ reason: "manual", force: true });
     await reloadAfterCloudChange();
-    toast(result.uploaded ? `同步完成，上传 ${result.uploaded} 项变更。` : "同步完成，云端与本机一致。");
   } catch (error) {
     toast(error.message, "error", 5200);
   } finally {
@@ -1247,11 +1264,18 @@ async function speakWordByKey(key, options) {
 }
 
 function switchView(view, { updateHash = true } = {}) {
-  const target = ["library", "shared", "memorize", "study", "stats", "data"].includes(view)
+  const target = ["home", "library", "shared", "memorize", "study", "quiz", "stats", "data"].includes(view)
     ? view
-    : "library";
+    : "home";
+  if (target === "quiz" && !state.round && !state.lastResult) {
+    switchView("study", { updateHash });
+    return;
+  }
   for (const button of $$(".nav-button")) {
-    button.classList.toggle("is-active", button.dataset.view === target);
+    button.classList.toggle(
+      "is-active",
+      button.dataset.view === target || (target === "quiz" && button.dataset.view === "study")
+    );
   }
   for (const section of $$(".app-view")) {
     const active = section.id === `view-${target}`;
@@ -1259,13 +1283,19 @@ function switchView(view, { updateHash = true } = {}) {
     section.classList.toggle("is-active", active);
   }
   if (updateHash && window.location.hash !== `#${target}`) {
-    history.replaceState(null, "", `#${target}`);
+    history.pushState(null, "", `#${target}`);
   }
+  if (target === "home") renderHome();
   if (target === "memorize") {
     renderMemorize();
     updateMemorizeOverview().catch(() => {});
   }
-  if (target === "study") renderQuiz();
+  if (target === "study") {
+    renderGroupControls();
+    renderClassificationGroups();
+    updateQuizPoolCount();
+  }
+  if (target === "quiz") renderQuiz();
   if (target === "shared") {
     renderSharedLibrary();
     if (!loadedSharedWords(state.shared.bookId)) ensureSharedBook().catch(() => {});
@@ -1935,6 +1965,7 @@ async function retryFailedRecognition() {
 function renderAll() {
   rebuildWordMap();
   renderGroupControls();
+  renderHome();
   renderLibrary();
   renderSharedLibrary();
   renderStats();
@@ -1943,6 +1974,106 @@ function renderAll() {
   renderMemorize();
   updateAIAccessUI();
   renderCheckin();
+}
+
+function todayLearnedKeys() {
+  const todayStart = new Date();
+  todayStart.setHours(0, 0, 0, 0);
+  const keys = new Set();
+  for (const session of state.sessions) {
+    for (const item of session.history || []) {
+      if (Number(item.answeredAt || session.completedAt || 0) >= todayStart.getTime()) {
+        keys.add(item.key);
+      }
+    }
+  }
+  for (const item of state.round?.history || []) {
+    keys.add(item.key);
+  }
+  for (const item of state.memorizeSession?.results || []) {
+    keys.add(item.key);
+  }
+  return keys;
+}
+
+function renderHome() {
+  const hour = new Date().getHours();
+  elements.homeGreeting.textContent =
+    hour < 12
+      ? "Good morning. Ready for today’s words?"
+      : hour < 18
+        ? "Good afternoon. Take one word at a time."
+        : "Good evening. End the day with a few words.";
+  elements.homeGroupLabel.textContent = selectedQuizScopeLabel();
+  elements.homeTodayLearned.textContent = String(todayLearnedKeys().size);
+  const streak = checkinStreak(state.settings.checkinDates || []);
+  elements.homeStreak.textContent = `${streak} 天`;
+  const hasWords = eligibleQuizWords(state.words).length > 0;
+  elements.startLearningButton.textContent = hasWords ? "开始学习" : "添加第一组单词";
+  const resumable = Boolean(state.round || state.memorizeSession || state.lastResult);
+  elements.resumeLearningButton.hidden = !resumable;
+  elements.resumeLearningButton.textContent = state.round
+    ? "继续上次抽背"
+    : state.memorizeSession
+      ? "继续上次记背"
+      : state.lastResult?.wrongWords?.length
+        ? "只练上次错题"
+        : "查看上次成绩";
+}
+
+function groupLearningProgress(wordList) {
+  const progress = state.learningProgress.local || {};
+  const marks = state.wordMarks.local || {};
+  const learned = wordList.filter(
+    (word) => progress[word.key] || marks[word.key]?.familiar
+  ).length;
+  return { learned, total: wordList.length };
+}
+
+function renderClassificationGroups() {
+  clearElement(elements.classificationGroupList);
+  const scope = new Set(state.settings.quizGroupIds || ["all"]);
+  const cards = [
+    {
+      id: "all",
+      name: "全部分组",
+      words: eligibleQuizWords(state.words),
+    },
+    {
+      id: "ungrouped",
+      name: "未分组",
+      words: eligibleQuizWords(state.words).filter((word) => wordGroupIds(word).length === 0),
+    },
+    ...state.groups.map((group) => ({
+      id: group.id,
+      name: group.name,
+      words: eligibleQuizWords(state.words).filter((word) =>
+        wordGroupIds(word).includes(group.id)
+      ),
+    })),
+  ];
+  for (const card of cards) {
+    const button = element(
+      "button",
+      `classification-group-card${scope.has(card.id) ? " is-selected" : ""}`
+    );
+    button.type = "button";
+    button.dataset.classifyGroup = card.id;
+    const progress = groupLearningProgress(card.words);
+    const percent = progress.total ? Math.round((progress.learned / progress.total) * 100) : 0;
+    const bar = element("span", "classification-group-progress");
+    const fill = document.createElement("i");
+    fill.style.width = `${percent}%`;
+    bar.append(fill);
+    button.append(
+      element("strong", "", card.name),
+      element("span", "", `${progress.total} 个词 · 已学 ${progress.learned}`),
+      bar
+    );
+    elements.classificationGroupList.append(button);
+  }
+  elements.classifyScopeLabel.textContent = selectedQuizScopeLabel();
+  elements.classifyWrongButton.disabled = !state.lastResult?.wrongWords?.length;
 }
 
 function validGroupIdSet() {
@@ -2081,6 +2212,7 @@ function renderGroupControls() {
   );
   elements.quizScopeSection.hidden = state.settings.wordbook !== "local";
   renderGroupManager();
+  renderClassificationGroups();
 }
 
 function renderGroupManager() {
@@ -3216,9 +3348,6 @@ function renderStats() {
   );
   const latest = state.sessions[0];
 
-  $("#heroTotalWords").textContent = String(totalWords);
-  $("#heroReadyWords").textContent = String(recognized);
-  $("#heroSessions").textContent = String(state.sessions.length);
   $("#statsTotalWords").textContent = String(totalWords);
   $("#statsRecognizedWords").textContent = `${recognized} 个可抽背`;
   $("#statsTotalAnswers").textContent = String(totalAnswers);
@@ -3796,7 +3925,7 @@ function createRound({
   state.autoSpokenToken = "";
   elements.resultWrongList.hidden = true;
   persistActiveRound();
-  switchView("study");
+  switchView("quiz");
   renderQuiz();
   return true;
 }
@@ -3909,9 +4038,15 @@ function renderQuiz() {
   elements.quizModeLabel.textContent = `${round.wordbookTitle || "本地词库"} · ${
     round.scopeLabel || "全部分组"
   } · ${MODE_LABELS[round.mode]} · ${QUESTION_LABELS[questionType]}`;
-  elements.quizProgressLabel.textContent = round.feedback
-    ? `已作答 ${answeredCount} / ${totalQuestions}`
-    : `第 ${currentNumber} / ${totalQuestions} 题`;
+  const answeredCorrect = round.history.filter((item) => item.correct).length;
+  const liveAccuracy = answeredCount
+    ? formatPercent(answeredCorrect, answeredCount)
+    : "—";
+  elements.quizProgressLabel.textContent = `${
+    round.feedback
+      ? `已作答 ${answeredCount} / ${totalQuestions}`
+      : `第 ${currentNumber} / ${totalQuestions} 题`
+  } · 正确率 ${liveAccuracy}`;
   const progress = totalQuestions ? (currentNumber / totalQuestions) * 100 : 0;
   elements.quizStepProgress.style.width = `${Math.min(100, progress)}%`;
 
@@ -4716,6 +4851,56 @@ function bindEvents() {
   for (const button of $$(".nav-button")) {
     button.addEventListener("click", () => switchView(button.dataset.view));
   }
+  elements.startLearningButton.addEventListener("click", () => {
+    if (!eligibleQuizWords(state.words).length) {
+      switchView("library");
+      elements.singleWord.focus();
+      return;
+    }
+    switchView("study");
+  });
+  elements.chooseGroupButton.addEventListener("click", () => switchView("study"));
+  elements.homeLibraryButton.addEventListener("click", () => switchView("library"));
+  elements.resumeLearningButton.addEventListener("click", () => {
+    if (state.round) switchView("quiz");
+    else if (state.memorizeSession) switchView("memorize");
+    else if (state.lastResult?.wrongWords?.length) startWrongReview();
+    else switchView("stats");
+  });
+  elements.classifyBackHomeButton.addEventListener("click", () => switchView("home"));
+  elements.classifyLibraryButton.addEventListener("click", () => switchView("library"));
+  elements.classifyWrongButton.addEventListener("click", startWrongReview);
+  elements.classificationGroupList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-classify-group]");
+    if (!button) return;
+    const id = button.dataset.classifyGroup;
+    if (id === "all") {
+      state.settings.quizGroupIds = ["all"];
+    } else {
+      const selected = new Set(
+        normalizeGroupIds(state.settings.quizGroupIds).filter((value) => value !== "all")
+      );
+      if (selected.has(id)) selected.delete(id);
+      else selected.add(id);
+      state.settings.quizGroupIds = selected.size ? [...selected] : ["none"];
+    }
+    await saveSettings();
+    renderGroupControls();
+    updateQuizPoolCount();
+  });
+  for (const button of [
+    elements.quizBackClassifyButton,
+    elements.quizTopClassifyButton,
+  ]) {
+    button.addEventListener("click", () => switchView("study"));
+  }
+  for (const button of [
+    elements.quizBackHomeButton,
+    elements.quizTopHomeButton,
+    elements.resultHomeButton,
+  ]) {
+    button.addEventListener("click", () => switchView("home"));
+  }
   elements.themeButton.addEventListener("click", () => {
     renderThemeDialog();
     elements.themeDialog.showModal();
@@ -4788,6 +4973,10 @@ function bindEvents() {
   });
   window.addEventListener("hashchange", () => {
     const view = window.location.hash.replace(/^#/, "");
+    switchView(view, { updateHash: false });
+  });
+  window.addEventListener("popstate", () => {
+    const view = window.location.hash.replace(/^#/, "") || "home";
     switchView(view, { updateHash: false });
   });
 
@@ -5161,8 +5350,16 @@ function bindEvents() {
   });
 }
 
+function mountQuizStage() {
+  const stage = $(".quiz-stage");
+  if (stage && elements.quizStageMount && stage.parentElement !== elements.quizStageMount) {
+    elements.quizStageMount.append(stage);
+  }
+}
+
 async function initialize() {
   bindEvents();
+  mountQuizStage();
   initializePWA().catch(() => {});
   try {
     await db.openDatabase();
@@ -5188,7 +5385,7 @@ async function initialize() {
   await reloadAfterCloudChange();
   await restoreActiveRound();
   await restoreActiveMemorizeSession();
-  const requestedView = window.location.hash.replace(/^#/, "") || "library";
+  const requestedView = window.location.hash.replace(/^#/, "") || "home";
   switchView(requestedView, { updateHash: false });
   renderQuiz();
   fetchHealth();

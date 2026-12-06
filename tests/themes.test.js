@@ -13,7 +13,7 @@ import {
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 test("daily themes are unique, complete and use bundled licensed backgrounds", () => {
-  assert.ok(DAILY_THEMES.length >= 7);
+  assert.ok(DAILY_THEMES.length >= 14);
   assert.equal(new Set(DAILY_THEMES.map((theme) => theme.id)).size, DAILY_THEMES.length);
   for (const theme of DAILY_THEMES) {
     assert.ok(theme.name);
@@ -33,6 +33,10 @@ test("theme selection is stable on the same date and changes on adjacent dates",
   assert.equal(themeForDate("2026-12-06").id, themeForDate("2026-12-06").id);
   assert.notEqual(themeForDate("2026-12-06").id, themeForDate("2026-12-07").id);
   assert.notEqual(themeForDate("2026-12-07").id, themeForDate("2026-12-08").id);
+  assert.notEqual(
+    themeForDate("2026-12-06").backgroundDesktop,
+    themeForDate("2026-12-07").backgroundDesktop
+  );
   assert.equal(themeById(themeForDate("2026-12-06").id)?.id, themeForDate("2026-12-06").id);
 });
 

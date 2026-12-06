@@ -25,17 +25,18 @@
     <a class="skip-link" href="#mainContent">跳到主要内容</a>
     <header class="site-header">
       <div class="header-inner">
-        <a class="brand" href="#library" aria-label="词迹首页">
+        <a class="brand" href="#home" aria-label="词迹首页">
           <span class="brand-mark" aria-hidden="true">词</span>
           <span>
             <strong>词迹</strong>
           </span>
         </a>
         <nav class="main-nav" aria-label="主导航">
-          <button class="nav-button is-active" type="button" data-view="library">录入</button>
+          <button class="nav-button is-active" type="button" data-view="home">首页</button>
+          <button class="nav-button" type="button" data-view="library">词库</button>
           <button class="nav-button" type="button" data-view="shared">词书</button>
           <button class="nav-button" type="button" data-view="memorize">记背</button>
-          <button class="nav-button" type="button" data-view="study">抽背</button>
+          <button class="nav-button" type="button" data-view="study">学习</button>
           <button class="nav-button" type="button" data-view="stats">统计</button>
           <button class="nav-button" type="button" data-view="data">备份</button>
         </nav>
@@ -64,37 +65,47 @@
         <button class="button button-small button-secondary" id="conflictMerge" type="button">合并两边</button>
       </div>
 
-      <section class="app-view is-active" id="view-library" aria-labelledby="libraryHeading">
-        <div class="hero">
-          <img
-            class="hero-art"
-            src="./art/journey-landscape.svg"
-            alt=""
-            aria-hidden="true"
-          />
+      <section class="app-view is-active" id="view-home" aria-labelledby="homeHeading">
+        <div class="home-stage">
+          <img class="hero-art home-art" src="./art/journey-landscape.svg" alt="" aria-hidden="true" />
           <div class="daily-scene-label">
             <span id="dailyThemeLabel">今日风景</span>
             <small id="dailyDateLabel"></small>
           </div>
-          <div class="hero-copy">
-            <h1 id="libraryHeading">今天，轻轻记住<span>一个词。</span></h1>
-          </div>
-          <div class="hero-stats" aria-label="词库概览">
-            <div>
-              <strong id="heroTotalWords">0</strong>
-              <span>词条总数</span>
+          <div class="home-content">
+            <p class="home-greeting" id="homeGreeting">Ready for today’s words?</p>
+            <h1 id="homeHeading">词迹</h1>
+            <p class="home-tagline">把今天的单词，放进风景里。</p>
+            <div class="home-progress" aria-label="今日学习概览">
+              <div>
+                <span>当前分组</span>
+                <strong id="homeGroupLabel">全部分组</strong>
+              </div>
+              <div>
+                <span>今日已学</span>
+                <strong id="homeTodayLearned">0</strong>
+              </div>
+              <div>
+                <span>连续学习</span>
+                <strong id="homeStreak">0 天</strong>
+              </div>
             </div>
-            <div>
-              <strong id="heroReadyWords">0</strong>
-              <span>可抽背</span>
-            </div>
-            <div>
-              <strong id="heroSessions">0</strong>
-              <span>完成轮次</span>
+            <div class="home-actions">
+              <button class="button button-primary home-start" id="startLearningButton" type="button">
+                开始学习
+              </button>
+              <button class="button button-secondary" id="chooseGroupButton" type="button">
+                选择单词分组
+              </button>
+              <button class="button button-quiet" id="homeLibraryButton" type="button">
+                词库管理
+              </button>
+              <button class="button button-secondary" id="resumeLearningButton" type="button" hidden>
+                继续上次学习
+              </button>
             </div>
           </div>
         </div>
-
         <section class="daily-ritual" aria-label="每日打卡">
           <div class="checkin-week" id="checkinWeek" aria-label="本周打卡"></div>
           <div class="ritual-action">
@@ -104,7 +115,12 @@
             </button>
           </div>
         </section>
+      </section>
 
+      <section class="app-view" id="view-library" aria-labelledby="libraryHeading" hidden>
+        <div class="section-intro">
+          <h1 id="libraryHeading">我的词库</h1>
+        </div>
         <div class="workspace-grid">
           <section class="panel import-panel" aria-labelledby="importHeading">
             <div class="panel-heading">
@@ -464,7 +480,7 @@
 
       <section class="app-view" id="view-study" aria-labelledby="studyHeading" hidden>
         <div class="section-intro">
-          <h1 id="studyHeading">随机抽背</h1>
+          <h1 id="studyHeading">选择学习</h1>
         </div>
 
         <div class="study-layout">
@@ -507,9 +523,12 @@
             </select>
 
             <button class="button button-primary full-width" id="startQuizButton" type="button">
-              开始一轮
+              开始抽背
             </button>
             <p class="pool-count" id="quizPoolCount">可抽背词条：0</p>
+            <button class="text-button" id="classifyWrongButton" type="button">
+              只复习上一轮错题
+            </button>
 
             <div class="voice-settings">
               <div class="setting-title-row">
@@ -529,6 +548,22 @@
               <input id="speechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.85" />
             </div>
           </aside>
+
+          <section class="panel classify-summary">
+            <div class="panel-heading compact">
+              <h2>选择分组</h2>
+              <span class="pool-count" id="classifyScopeLabel">全部分组</span>
+            </div>
+            <div class="classification-group-list" id="classificationGroupList"></div>
+            <div class="classify-actions">
+              <button class="button button-quiet" id="classifyBackHomeButton" type="button">
+                返回首页
+              </button>
+              <button class="button button-secondary" id="classifyLibraryButton" type="button">
+                管理词库
+              </button>
+            </div>
+          </section>
 
           <section class="quiz-stage" aria-live="polite">
             <div class="panel empty-quiz" id="quizEmptyState">
@@ -587,6 +622,8 @@
               </div>
 
               <div class="quiz-toolbar">
+                <button class="text-button" id="quizBackClassifyButton" type="button">返回分类</button>
+                <button class="text-button" id="quizBackHomeButton" type="button">返回首页</button>
                 <button class="text-button" id="endRoundButton" type="button">结束本轮</button>
               </div>
             </div>
@@ -611,10 +648,24 @@
                 <button class="button button-secondary" id="reviewWrongButton" type="button">
                   只练错题
                 </button>
+                <button class="button button-quiet" id="resultHomeButton" type="button">
+                  返回首页
+                </button>
               </div>
             </div>
           </section>
         </div>
+      </section>
+
+      <section class="app-view" id="view-quiz" aria-labelledby="quizPageHeading" hidden>
+        <div class="quiz-page-heading">
+          <h1 id="quizPageHeading">抽背</h1>
+          <div>
+            <button class="text-button" id="quizTopClassifyButton" type="button">返回分类</button>
+            <button class="text-button" id="quizTopHomeButton" type="button">返回首页</button>
+          </div>
+        </div>
+        <div id="quizStageMount"></div>
       </section>
 
       <section class="app-view" id="view-stats" aria-labelledby="statsHeading" hidden>

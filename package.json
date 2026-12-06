@@ -11,6 +11,6 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test",
-    "check": "node --check server.js && node --check public/app.js && node --check public/sw.js && node --check public/js/core.js && node --check public/js/cloud.js && node --check public/js/db.js && node --check public/js/themes.js && node --check public/js/shared-wordbooks.js && node --check public/js/shared-wordbook-loader.js && node --check public/js/shared-word-details-academic.js && node --check public/js/shared-word-details-cet.js && node --check public/js/shared-word-details-trending.js && node --check public/js/speech.js && node --check scripts/build-pwa-icons.mjs && node --check scripts/build-wordbooks.mjs && node --check lib/ai-service.js && node --check lib/request.js"
+    "check": "node --check server.js && node --check public/app.js && node --check public/sw.js && node --check public/js/core.js && node --check public/js/cloud.js && node --check public/js/db.js && node --check public/js/themes.js && node --check public/js/shared-wordbooks.js && node --check public/js/shared-wordbook-loader.js && node --check public/js/shared-word-details-academic.js && node --check public/js/shared-word-details-cet.js && node --check public/js/shared-word-details-trending.js && node --check public/js/speech.js && node --check scripts/build-pwa-icons.mjs && node --check scripts/build-daily-theme-assets.mjs && node --check scripts/build-wordbooks.mjs && node --check lib/ai-service.js && node --check lib/request.js"
   }
 }

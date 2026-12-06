@@ -91,7 +91,7 @@ try {
   console.log(JSON.stringify(result, null, 2));
   if (
     errors.length ||
-    !result.dailyImage?.includes("/repo/art/daily/") ||
+    !result.dailyImage?.includes("/repo/assets/themes/") ||
     !result.serviceWorkerControlled ||
     !result.offlineReloadTitle.includes("词迹") ||
     result.offlineHeading !== 1
