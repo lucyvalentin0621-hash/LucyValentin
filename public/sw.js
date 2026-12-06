@@ -1,4 +1,4 @@
-const CACHE_VERSION = "vocab-trail-pwa-v3";
+const CACHE_VERSION = "vocab-trail-pwa-v4";
 const scopeUrl = new URL(self.registration.scope);
 const appUrl = (path) => new URL(path, scopeUrl).href;
 
@@ -28,6 +28,7 @@ const APP_SHELL = [
   "js/speech.js",
   "js/shared-wordbook-loader.js",
   "js/shared-wordbooks.js",
+  "js/themes.js",
   "js/shared-word-details-academic.js",
   "js/shared-word-details-cet.js",
   "js/shared-word-details-trending.js",

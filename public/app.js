@@ -14,6 +14,12 @@ import {
   loadSharedShard,
 } from "./js/shared-wordbook-loader.js";
 import {
+  DAILY_THEMES,
+  themeAfter,
+  themeById,
+  themeForDate,
+} from "./js/themes.js";
+import {
   buildRoundQueue,
   chooseQuestionType,
   eligibleQuizWords,
@@ -43,6 +49,8 @@ const DEFAULT_SETTINGS = {
   count: "10",
   memorizeWordbook: "local",
   memorizeCount: "10",
+  quizGroupIds: ["all"],
+  autoSyncEnabled: true,
   voiceURI: "",
   rate: 0.85,
   aiEnabled: false,
@@ -81,6 +89,7 @@ const MEMORY_BOOK_IDS = Object.freeze([
 ]);
 const LEARNING_PROGRESS_PREFIX = "learningProgress:";
 const WORD_MARKS_PREFIX = "wordMarks:";
+const THEME_STORAGE_PREFIX = "vocab-theme-day:";
 const MEMORY_RATING_LABELS = Object.freeze(["不认识", "模糊", "想起来"]);
 
 const DAILY_ART = [
@@ -96,6 +105,8 @@ const DAILY_ART = [
 const state = {
   words: [],
   wordMap: new Map(),
+  groups: [],
+  groupSelection: { add: [], edit: [] },
   sessions: [],
   learningProgress: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
   wordMarks: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
@@ -108,6 +119,9 @@ const state = {
     page: 1,
     pageSize: 20,
     markFilter: "all",
+    groupFilter: "all",
+    selectedKeys: new Set(),
+    showGroups: true,
   },
   shared: {
     bookId: "ielts",
@@ -140,6 +154,12 @@ const state = {
     currentVersion: "",
     refreshing: false,
   },
+  theme: {
+    dateKey: "",
+    dailyId: "",
+    activeId: "",
+    pendingDateKey: "",
+  },
   initialized: false,
 };
 
@@ -148,8 +168,20 @@ const elements = {
   serviceState: $("#serviceState"),
   serviceStateText: $("#serviceStateText"),
   accountButton: $("#accountButton"),
+  themeButton: $("#themeButton"),
+  themeBackdropImage: $("#themeBackdropImage"),
+  themeDialog: $("#themeDialog"),
+  themePreviewGrid: $("#themePreviewGrid"),
+  shuffleThemeButton: $("#shuffleThemeButton"),
+  restoreThemeButton: $("#restoreThemeButton"),
+  themeAttribution: $("#themeAttribution"),
   cloudSetupNotice: $("#cloudSetupNotice"),
   cloudSetupText: $("#cloudSetupText"),
+  syncConflictBanner: $("#syncConflictBanner"),
+  syncConflictText: $("#syncConflictText"),
+  conflictKeepLocal: $("#conflictKeepLocal"),
+  conflictUseCloud: $("#conflictUseCloud"),
+  conflictMerge: $("#conflictMerge"),
   aiNotice: $("#aiNotice"),
   aiToggle: $("#aiToggle"),
   aiAccessHint: $("#aiAccessHint"),
@@ -181,6 +213,18 @@ const elements = {
   libraryCount: $("#libraryCount"),
   librarySearch: $("#librarySearch"),
   libraryFilterBar: $("#libraryFilterBar"),
+  libraryGroupFilter: $("#libraryGroupFilter"),
+  manageGroupsButton: $("#manageGroupsButton"),
+  toggleGroupTags: $("#toggleGroupTags"),
+  clearLibraryFilters: $("#clearLibraryFilters"),
+  bulkGroupBar: $("#bulkGroupBar"),
+  bulkSelectionCount: $("#bulkSelectionCount"),
+  bulkGroupSelect: $("#bulkGroupSelect"),
+  bulkAddGroupButton: $("#bulkAddGroupButton"),
+  bulkRemoveGroupButton: $("#bulkRemoveGroupButton"),
+  bulkMoveGroupButton: $("#bulkMoveGroupButton"),
+  bulkClearSelectionButton: $("#bulkClearSelectionButton"),
+  selectAllWords: $("#selectAllWords"),
   wordTableBody: $("#wordTableBody"),
   libraryEmpty: $("#libraryEmpty"),
   pagination: $("#pagination"),
@@ -195,6 +239,8 @@ const elements = {
   startQuizButton: $("#startQuizButton"),
   quickStartButton: $("#quickStartButton"),
   quizPoolCount: $("#quizPoolCount"),
+  quizScopeSection: $("#quizScopeSection"),
+  quizGroupPicker: $("#quizGroupPicker"),
   memorizeWordbook: $("#memorizeWordbook"),
   memorizeCount: $("#memorizeCount"),
   startMemorizeButton: $("#startMemorizeButton"),
@@ -261,6 +307,7 @@ const elements = {
   resultCorrect: $("#resultCorrect"),
   resultWrong: $("#resultWrong"),
   resultWrongList: $("#resultWrongList"),
+  resultScope: $("#resultScope"),
   restartRoundButton: $("#restartRoundButton"),
   reviewWrongButton: $("#reviewWrongButton"),
   sessionList: $("#sessionList"),
@@ -278,6 +325,12 @@ const elements = {
   editWordEnglish: $("#editWordEnglish"),
   editMeanings: $("#editMeanings"),
   editPartOfSpeech: $("#editPartOfSpeech"),
+  addGroupPicker: $("#addGroupPicker"),
+  editGroupPicker: $("#editGroupPicker"),
+  groupsDialog: $("#groupsDialog"),
+  createGroupForm: $("#createGroupForm"),
+  newGroupName: $("#newGroupName"),
+  groupManageList: $("#groupManageList"),
   saveWordEditButton: $("#saveWordEditButton"),
   toastRegion: $("#toastRegion"),
   accountDialog: $("#accountDialog"),
@@ -296,6 +349,7 @@ const elements = {
   changePasswordForm: $("#changePasswordForm"),
   newPassword: $("#newPassword"),
   changePasswordButton: $("#changePasswordButton"),
+  autoSyncToggle: $("#autoSyncToggle"),
   logoutButton: $("#logoutButton"),
   sharedBookTabs: $("#sharedBookTabs"),
   sharedSearch: $("#sharedSearch"),
@@ -365,21 +419,162 @@ function localDateKey(date = new Date()) {
   return `${year}-${month}-${day}`;
 }
 
+function manualThemeForDate(dateKey) {
+  try {
+    return themeById(localStorage.getItem(`${THEME_STORAGE_PREFIX}${dateKey}`));
+  } catch {
+    return null;
+  }
+}
+
+function preloadTheme(theme) {
+  if (!theme) return;
+  const image = new Image();
+  image.src = new URL(
+    globalThis.matchMedia?.("(max-width: 820px)")?.matches
+      ? theme.backgroundMobile
+      : theme.backgroundDesktop,
+    document.baseURI
+  ).href;
+}
+
+function renderThemeDialog() {
+  clearElement(elements.themePreviewGrid);
+  for (const theme of DAILY_THEMES) {
+    const button = element("button", "theme-preview-card");
+    button.type = "button";
+    button.dataset.themeId = theme.id;
+    button.classList.toggle("is-active", theme.id === state.theme.activeId);
+    button.style.setProperty(
+      "--preview-image",
+      `url("${new URL(theme.backgroundDesktop, document.baseURI).href}")`
+    );
+    button.style.setProperty("--preview-accent", theme.accentColor);
+    button.style.setProperty("--preview-title", theme.titleColor);
+    button.append(
+      element("strong", "", theme.name),
+      element("span", "", theme.id === state.theme.dailyId ? "今日默认" : "预览")
+    );
+    elements.themePreviewGrid.append(button);
+  }
+  const active = themeById(state.theme.activeId);
+  clearElement(elements.themeAttribution);
+  if (active) {
+    elements.themeAttribution.append(document.createTextNode("素材："));
+    const link = element("a", "", active.attribution.author);
+    link.href = active.attribution.source;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    elements.themeAttribution.append(
+      link,
+      document.createTextNode(` · ${active.attribution.license}`)
+    );
+  }
+}
+
+function applyTheme(theme, { manual = false, persistPreference = true } = {}) {
+  if (!theme) return;
+  const scrollX = window.scrollX;
+  const scrollY = window.scrollY;
+  const focused = document.activeElement;
+  state.theme.activeId = theme.id;
+  document.body.dataset.theme = theme.id;
+  document.body.dataset.themeStyle = theme.decoration;
+  document.body.style.setProperty("--theme-fallback", theme.fallbackColor);
+  document.body.style.setProperty("--theme-card", theme.cardColor);
+  document.body.style.setProperty("--theme-title", theme.titleColor);
+  document.body.style.setProperty("--theme-text", theme.textColor);
+  document.body.style.setProperty("--theme-muted", theme.mutedColor);
+  document.body.style.setProperty("--theme-accent", theme.accentColor);
+  document.body.style.setProperty("--theme-accent-text", theme.accentText);
+  elements.themeBackdropImage.hidden = false;
+  elements.themeBackdropImage.classList.remove("is-loaded");
+  elements.themeBackdropImage.onload = () => {
+    elements.themeBackdropImage.classList.add("is-loaded");
+  };
+  elements.themeBackdropImage.onerror = () => {
+    elements.themeBackdropImage.hidden = true;
+  };
+  const background =
+    globalThis.matchMedia?.("(max-width: 820px)")?.matches
+      ? theme.backgroundMobile
+      : theme.backgroundDesktop;
+  elements.themeBackdropImage.src = new URL(background, document.baseURI).href;
+  elements.heroArt.onerror = () => {
+    elements.heroArt.onerror = null;
+    elements.heroArt.src = new URL("art/journey-landscape.svg", document.baseURI).href;
+  };
+  elements.heroArt.src = new URL(background, document.baseURI).href;
+  elements.heroArt.style.objectPosition = "center";
+  elements.dailyThemeLabel.textContent = theme.name;
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.content = theme.fallbackColor;
+
+  if (manual && persistPreference) {
+    try {
+      localStorage.setItem(
+        `${THEME_STORAGE_PREFIX}${state.theme.dateKey}`,
+        theme.id
+      );
+    } catch {
+      // Theme still applies for the current page.
+    }
+  }
+  renderThemeDialog();
+  preloadTheme(themeAfter(theme.id));
+  requestAnimationFrame(() => {
+    if (focused && document.contains(focused) && typeof focused.focus === "function") {
+      focused.focus({ preventScroll: true });
+    }
+    if (window.scrollX !== scrollX || window.scrollY !== scrollY) {
+      window.scrollTo({ left: scrollX, top: scrollY, behavior: "auto" });
+    }
+  });
+}
+
+function activateThemeForDate(dateKey, { manual = false } = {}) {
+  state.theme.dateKey = dateKey;
+  state.theme.dailyId = themeForDate(dateKey).id;
+  const chosen = manualThemeForDate(dateKey);
+  applyTheme(chosen || themeForDate(dateKey), {
+    manual: false,
+    persistPreference: false,
+  });
+}
+
+function checkDailyTheme() {
+  const todayKey = localDateKey();
+  if (todayKey === state.theme.dateKey) return;
+  if (state.round || state.memorizeSession) {
+    state.theme.pendingDateKey = todayKey;
+    return;
+  }
+  activateThemeForDate(todayKey);
+}
+
+function applyPendingThemeIfIdle() {
+  if (!state.theme.pendingDateKey || state.round || state.memorizeSession) return;
+  activateThemeForDate(state.theme.pendingDateKey);
+  state.theme.pendingDateKey = "";
+}
+
+function initializeDailyTheme() {
+  activateThemeForDate(localDateKey());
+  setInterval(checkDailyTheme, 60_000);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") checkDailyTheme();
+  });
+}
+
 function renderDailyExperience() {
   const today = new Date();
-  const epochDay = Math.floor(
-    Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86_400_000
-  );
-  const art = DAILY_ART[((epochDay % DAILY_ART.length) + DAILY_ART.length) % DAILY_ART.length];
-  elements.heroArt.src = new URL(`art/daily/${art.file}`, document.baseURI).href;
-  elements.heroArt.style.objectPosition = art.position;
-  elements.dailyThemeLabel.textContent = `今日风景 · ${art.label}`;
   elements.dailyDateLabel.textContent = new Intl.DateTimeFormat("zh-CN", {
     month: "long",
     day: "numeric",
     weekday: "short",
   }).format(today);
-  document.body.dataset.dailyArt = art.file.replace(".webp", "");
+  const active = themeById(state.theme.activeId) || themeForDate(localDateKey());
+  applyTheme(active, { persistPreference: false });
 }
 
 function checkinStreak(dates) {
@@ -596,6 +791,36 @@ function rebuildWordMap() {
   state.wordMap = new Map(state.words.map((word) => [word.key, word]));
 }
 
+function normalizeGroupIds(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map((item) => String(item || "").trim()).filter(Boolean))];
+}
+
+function normalizeGroups(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  const groups = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const id = String(item.id || "").trim();
+    const name = normalizeSpaces(item.name).slice(0, 30);
+    const nameKey = name.toLocaleLowerCase("zh-CN");
+    if (!id || !name || seen.has(nameKey)) continue;
+    seen.add(nameKey);
+    groups.push({
+      id,
+      name,
+      createdAt: Number(item.createdAt) || Date.now(),
+      updatedAt: Number(item.updatedAt) || Date.now(),
+    });
+  }
+  return groups;
+}
+
+async function loadLibraryGroups() {
+  state.groups = normalizeGroups(await db.getSetting("libraryGroups", []));
+}
+
 function normalizeLearningMap(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const output = {};
@@ -664,7 +889,12 @@ async function loadAllData() {
   ]);
   await loadLearningProgress();
   await loadWordMarks();
+  await loadLibraryGroups();
   state.words = words;
+  state.words = state.words.map((word) => ({
+    ...word,
+    groupIds: normalizeGroupIds(word.groupIds),
+  }));
   state.sessions = sessions;
   state.settings = {
     ...DEFAULT_SETTINGS,
@@ -688,6 +918,9 @@ async function loadAllData() {
   }
   state.settings.rate = Math.min(1.5, Math.max(0.5, Number(state.settings.rate) || 0.85));
   state.settings.aiEnabled = state.settings.aiEnabled === true;
+  state.settings.autoSyncEnabled = state.settings.autoSyncEnabled !== false;
+  state.settings.quizGroupIds = normalizeGroupIds(state.settings.quizGroupIds);
+  if (!state.settings.quizGroupIds.length) state.settings.quizGroupIds = ["all"];
   state.settings.checkinDates = Array.isArray(state.settings.checkinDates)
     ? [...new Set(
         state.settings.checkinDates.filter((value) =>
@@ -695,6 +928,7 @@ async function loadAllData() {
         )
       )].sort().slice(-730)
     : [];
+  state.cloud.setAutoSyncEnabled(state.settings.autoSyncEnabled);
   rebuildWordMap();
 }
 
@@ -763,13 +997,21 @@ function renderServiceState() {
     elements.serviceStateText.textContent = "本地";
   } else if (cloud.status === "syncing") {
     elements.serviceState.classList.add("is-syncing");
-    elements.serviceStateText.textContent = "同步中";
+    elements.serviceStateText.textContent = cloud.syncProgress
+      ? `同步 ${cloud.syncProgress.completed}/${cloud.syncProgress.total}`
+      : "同步中";
   } else if (cloud.status === "error") {
     elements.serviceState.classList.add("is-error");
     elements.serviceStateText.textContent = "同步失败";
+  } else if (cloud.status === "conflict") {
+    elements.serviceState.classList.add("is-error");
+    elements.serviceStateText.textContent = "需要处理";
   } else if (cloud.status === "offline") {
     elements.serviceState.classList.add("is-local");
     elements.serviceStateText.textContent = "离线";
+  } else if (cloud.status === "local") {
+    elements.serviceState.classList.add("is-local");
+    elements.serviceStateText.textContent = "已保存到本地";
   } else if (cloud.signedIn && cloud.status === "synced") {
     elements.serviceState.classList.add("is-online");
     elements.serviceStateText.textContent = "已同步";
@@ -784,6 +1026,11 @@ function renderServiceState() {
 
 function renderCloudState(cloud) {
   renderServiceState();
+  const conflict = cloud.conflicts?.[0];
+  elements.syncConflictBanner.hidden = !conflict;
+  if (conflict) {
+    elements.syncConflictText.textContent = `同步冲突：${conflict.recordKey}`;
+  }
   elements.cloudSetupNotice.hidden = cloud.configured;
   if (cloud.configError) {
     elements.cloudSetupText.textContent = cloud.configError;
@@ -796,6 +1043,7 @@ function renderCloudState(cloud) {
   elements.accountPane.hidden = !cloud.signedIn;
   elements.loginButton.disabled = cloud.syncing || !cloud.configured;
   elements.syncNowButton.disabled = cloud.syncing;
+  elements.autoSyncToggle.checked = state.settings.autoSyncEnabled;
   elements.logoutButton.disabled = cloud.syncing;
   elements.changePasswordButton.disabled = cloud.syncing;
   elements.loginError.hidden = !cloud.error || cloud.signedIn;
@@ -892,6 +1140,19 @@ async function handleCloudSync() {
     toast(error.message, "error", 5200);
   } finally {
     elements.syncNowButton.disabled = false;
+    renderCloudState(state.cloud.getState());
+  }
+}
+
+async function handleConflictChoice(choice) {
+  const conflict = state.cloud.getState().conflicts?.[0];
+  if (!conflict) return;
+  elements.syncConflictBanner.hidden = true;
+  try {
+    await state.cloud.resolveConflict(conflict.id, choice);
+    await reloadAfterCloudChange();
+  } catch (error) {
+    toast(`冲突处理失败：${error.message}`, "error", 5200);
     renderCloudState(state.cloud.getState());
   }
 }
@@ -1222,6 +1483,12 @@ async function saveRecognitionResult(entry, raw, run) {
     topic: current?.topic || "",
     sourceNote: current?.sourceNote || "",
     wordbookId: current?.wordbookId || "",
+    groupIds: [
+      ...new Set([
+        ...normalizeGroupIds(current?.groupIds),
+        ...state.groupSelection.add,
+      ]),
+    ],
   };
   await db.putWord(record);
   state.wordMap.set(record.key, record);
@@ -1603,6 +1870,12 @@ async function handleLocalImportSubmit(singleOnly = false) {
         recognized: true,
         source: "local",
         manualOverride: true,
+        groupIds: [
+          ...new Set([
+            ...normalizeGroupIds(existing?.groupIds),
+            ...state.groupSelection.add,
+          ]),
+        ],
         createdAt: existing?.createdAt || now,
         updatedAt: now,
         recognizedAt: existing?.recognizedAt || now,
@@ -1661,6 +1934,7 @@ async function retryFailedRecognition() {
 
 function renderAll() {
   rebuildWordMap();
+  renderGroupControls();
   renderLibrary();
   renderSharedLibrary();
   renderStats();
@@ -1671,10 +1945,336 @@ function renderAll() {
   renderCheckin();
 }
 
+function validGroupIdSet() {
+  return new Set(state.groups.map((group) => group.id));
+}
+
+function wordGroupIds(word) {
+  const valid = validGroupIdSet();
+  return normalizeGroupIds(word?.groupIds).filter((id) => valid.has(id));
+}
+
+function groupName(groupId) {
+  return state.groups.find((group) => group.id === groupId)?.name || "";
+}
+
+function groupCounts() {
+  const counts = new Map(state.groups.map((group) => [group.id, 0]));
+  let ungrouped = 0;
+  for (const word of state.words) {
+    const ids = wordGroupIds(word);
+    if (!ids.length) ungrouped += 1;
+    else for (const id of ids) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  return { counts, ungrouped };
+}
+
+function selectedGroupValues(container) {
+  return [...container.querySelectorAll('input[type="checkbox"]:checked')].map(
+    (input) => input.value
+  );
+}
+
+function renderGroupChoices(container, mode, selectedIds, { includeAll = false } = {}) {
+  clearElement(container);
+  const selected = new Set(selectedIds);
+  if (includeAll) {
+    const allLabel = element("label", "group-choice");
+    const allInput = document.createElement("input");
+    allInput.type = "checkbox";
+    allInput.value = "all";
+    allInput.dataset.groupChoice = mode;
+    allInput.checked = selected.has("all");
+    allLabel.append(allInput, element("span", "", "全部"));
+    container.append(allLabel);
+  }
+  const counts = groupCounts();
+  for (const group of state.groups) {
+    const label = element("label", "group-choice");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = group.id;
+    input.dataset.groupChoice = mode;
+    input.checked = selected.has(group.id);
+    input.disabled = includeAll && selected.has("all");
+    label.append(
+      input,
+      element("span", "", group.name),
+      element("small", "", String(counts.counts.get(group.id) || 0))
+    );
+    container.append(label);
+  }
+  if (includeAll) {
+    const label = element("label", "group-choice");
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = "ungrouped";
+    input.dataset.groupChoice = mode;
+    input.checked = selected.has("ungrouped");
+    input.disabled = selected.has("all");
+    label.append(
+      input,
+      element("span", "", "未分组"),
+      element("small", "", String(counts.ungrouped))
+    );
+    container.append(label);
+  }
+  if (!state.groups.length && !includeAll) {
+    container.append(element("span", "group-picker-empty", "未分组"));
+  }
+}
+
+function renderGroupControls() {
+  const valid = validGroupIdSet();
+  state.groupSelection.add = normalizeGroupIds(state.groupSelection.add).filter(
+    (id) => valid.has(id)
+  );
+  state.groupSelection.edit = normalizeGroupIds(state.groupSelection.edit).filter(
+    (id) => valid.has(id)
+  );
+  state.settings.quizGroupIds = normalizeGroupIds(state.settings.quizGroupIds).filter(
+    (id) => id === "all" || id === "none" || id === "ungrouped" || valid.has(id)
+  );
+  if (!state.settings.quizGroupIds.length) state.settings.quizGroupIds = ["all"];
+  if (
+    state.library.groupFilter !== "all" &&
+    state.library.groupFilter !== "ungrouped" &&
+    !valid.has(state.library.groupFilter)
+  ) {
+    state.library.groupFilter = "all";
+  }
+
+  const { counts, ungrouped } = groupCounts();
+  elements.libraryGroupFilter.replaceChildren(
+    new Option("全部分组", "all"),
+    new Option("未分组", "ungrouped")
+  );
+  for (const group of state.groups) {
+    elements.libraryGroupFilter.append(
+      new Option(`${group.name} (${counts.get(group.id) || 0})`, group.id)
+    );
+  }
+  elements.libraryGroupFilter.value = state.library.groupFilter;
+
+  elements.bulkGroupSelect.replaceChildren(
+    new Option("选择分组…", ""),
+    new Option("未分组", "ungrouped")
+  );
+  for (const group of state.groups) {
+    elements.bulkGroupSelect.append(new Option(group.name, group.id));
+  }
+  renderGroupChoices(
+    elements.addGroupPicker,
+    "add",
+    state.groupSelection.add
+  );
+  renderGroupChoices(
+    elements.editGroupPicker,
+    "edit",
+    state.groupSelection.edit
+  );
+  renderGroupChoices(
+    elements.quizGroupPicker,
+    "quiz",
+    state.settings.quizGroupIds,
+    { includeAll: true }
+  );
+  elements.quizScopeSection.hidden = state.settings.wordbook !== "local";
+  renderGroupManager();
+}
+
+function renderGroupManager() {
+  clearElement(elements.groupManageList);
+  const { counts } = groupCounts();
+  if (!state.groups.length) {
+    elements.groupManageList.append(
+      element("div", "empty-inline", "还没有分组")
+    );
+    return;
+  }
+  for (const group of state.groups) {
+    const row = element("div", "group-manage-row");
+    row.append(
+      element("strong", "", group.name),
+      element("span", "", `${counts.get(group.id) || 0} 个单词`),
+      element("button", "text-button", "重命名"),
+      element("button", "text-danger-button", "删除")
+    );
+    row.lastElementChild.previousElementSibling.dataset.renameGroup = group.id;
+    row.lastElementChild.dataset.deleteGroup = group.id;
+    elements.groupManageList.append(row);
+  }
+}
+
+async function saveLibraryGroups() {
+  await db.setSetting("libraryGroups", state.groups);
+}
+
+function groupNameExists(name, excludeId = "") {
+  const normalized = normalizeSpaces(name).toLocaleLowerCase("zh-CN");
+  return state.groups.some(
+    (group) =>
+      group.id !== excludeId &&
+      group.name.toLocaleLowerCase("zh-CN") === normalized
+  );
+}
+
+async function createGroup(name) {
+  const normalized = normalizeSpaces(name).slice(0, 30);
+  if (!normalized) {
+    toast("分组名称不能为空。", "error");
+    return false;
+  }
+  if (groupNameExists(normalized)) {
+    toast("分组名称重复。", "error");
+    return false;
+  }
+  state.groups.push({
+    id: globalThis.crypto?.randomUUID?.() || `group-${Date.now()}`,
+    name: normalized,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  });
+  await saveLibraryGroups();
+  renderGroupControls();
+  renderLibrary();
+  updateQuizPoolCount();
+  return true;
+}
+
+async function renameGroup(id) {
+  const group = state.groups.find((item) => item.id === id);
+  if (!group) return;
+  const name = window.prompt("新的分组名称：", group.name);
+  if (name === null) return;
+  const normalized = normalizeSpaces(name).slice(0, 30);
+  if (!normalized) {
+    toast("分组名称不能为空。", "error");
+    return;
+  }
+  if (groupNameExists(normalized, id)) {
+    toast("分组名称重复。", "error");
+    return;
+  }
+  group.name = normalized;
+  group.updatedAt = Date.now();
+  await saveLibraryGroups();
+  await saveSettings();
+  renderAll();
+}
+
+async function deleteGroup(id) {
+  const group = state.groups.find((item) => item.id === id);
+  if (!group) return;
+  if (!window.confirm(`删除分组“${group.name}”？分组内的单词不会被删除。`)) {
+    return;
+  }
+  const destination = window.prompt(
+    "输入另一个分组名称可把这些词移过去；留空则进入“未分组”。",
+    ""
+  );
+  let destinationId = "";
+  if (destination !== null && normalizeSpaces(destination)) {
+    const target = state.groups.find(
+      (item) =>
+        item.id !== id &&
+        item.name.toLocaleLowerCase("zh-CN") ===
+          normalizeSpaces(destination).toLocaleLowerCase("zh-CN")
+    );
+    destinationId = target?.id || "";
+  }
+  const now = Date.now();
+  const updates = state.words
+    .filter((word) => wordGroupIds(word).includes(id))
+    .map((word) => {
+      const remaining = wordGroupIds(word).filter((groupId) => groupId !== id);
+      const groupIds = destinationId
+        ? [...new Set([...remaining, destinationId])]
+        : remaining;
+      return { ...word, groupIds, updatedAt: now };
+    });
+  state.groups = state.groups.filter((item) => item.id !== id);
+  state.settings.quizGroupIds = state.settings.quizGroupIds.filter(
+    (groupId) => groupId !== id
+  );
+  if (!state.settings.quizGroupIds.length) state.settings.quizGroupIds = ["all"];
+  if (state.library.groupFilter === id) state.library.groupFilter = "all";
+  await Promise.all([
+    saveLibraryGroups(),
+    saveSettings(),
+    db.putWords(updates),
+  ]);
+  await refreshWordsFromDatabase();
+  renderAll();
+  toast("分组已删除，单词已保留。");
+}
+
+async function applyBulkGroupOperation(mode) {
+  const keys = [...state.library.selectedKeys];
+  if (!keys.length) return;
+  const selected = elements.bulkGroupSelect.value;
+  if (!selected) {
+    toast("请选择目标分组。", "error");
+    return;
+  }
+  const targetId = selected === "ungrouped" ? "" : selected;
+  if (mode === "remove" && !targetId) {
+    toast("请选择要移出的分组。", "error");
+    return;
+  }
+  const now = Date.now();
+  const updates = keys
+    .map((key) => state.wordMap.get(key))
+    .filter(Boolean)
+    .map((word) => {
+      const current = wordGroupIds(word);
+      let groupIds = current;
+      if (mode === "add") {
+        groupIds = targetId ? [...new Set([...current, targetId])] : current;
+      } else if (mode === "remove") {
+        groupIds = current.filter((id) => id !== targetId);
+      } else {
+        groupIds = targetId ? [targetId] : [];
+      }
+      return { ...word, groupIds, updatedAt: now };
+    });
+  await db.putWords(updates);
+  state.library.selectedKeys.clear();
+  await refreshWordsFromDatabase();
+  renderAll();
+  toast(`已更新 ${updates.length} 个单词的分组。`);
+}
+
+function wordMatchesQuizScope(word) {
+  const scope = normalizeGroupIds(state.settings.quizGroupIds);
+  if (!scope.length || scope.includes("all")) return true;
+  if (scope.includes("none")) return false;
+  const ids = wordGroupIds(word);
+  if (!ids.length) return scope.includes("ungrouped");
+  return ids.some((id) => scope.includes(id));
+}
+
+function selectedQuizScopeLabel() {
+  const scope = normalizeGroupIds(state.settings.quizGroupIds);
+  if (!scope.length || scope.includes("all")) return "全部分组";
+  if (scope.includes("none")) return "未选择";
+  return scope
+    .map((id) => (id === "ungrouped" ? "未分组" : groupName(id)))
+    .filter(Boolean)
+    .join("、");
+}
+
 function filteredWords() {
   const query = state.library.query.trim().toLocaleLowerCase("zh-CN");
   const marks = state.wordMarks.local || {};
   let words = state.words;
+  if (state.library.groupFilter === "ungrouped") {
+    words = words.filter((word) => wordGroupIds(word).length === 0);
+  } else if (state.library.groupFilter !== "all") {
+    words = words.filter((word) =>
+      wordGroupIds(word).includes(state.library.groupFilter)
+    );
+  }
   if (state.library.markFilter === "starred") {
     words = words.filter((word) => marks[word.key]?.starred);
   } else if (state.library.markFilter === "familiar") {
@@ -1693,6 +2293,9 @@ function renderLibrary() {
   for (const button of $$("[data-library-filter]", elements.libraryFilterBar)) {
     button.classList.toggle("is-active", button.dataset.libraryFilter === state.library.markFilter);
   }
+  elements.toggleGroupTags.textContent = state.library.showGroups
+    ? "隐藏分组"
+    : "显示分组";
   const words = filteredWords();
   const totalPages = Math.max(1, Math.ceil(words.length / state.library.pageSize));
   state.library.page = Math.min(Math.max(1, state.library.page), totalPages);
@@ -1704,13 +2307,22 @@ function renderLibrary() {
   if (!pageWords.length && state.words.length > 0) {
     const row = document.createElement("tr");
     const cell = element("td", "empty-inline", "没有匹配的单词，试试其他关键词。");
-    cell.colSpan = 4;
+    cell.colSpan = 5;
     row.append(cell);
     elements.wordTableBody.append(row);
   }
 
   for (const word of pageWords) {
     const row = document.createElement("tr");
+
+    const selectCell = document.createElement("td");
+    selectCell.className = "select-column";
+    const selectBox = document.createElement("input");
+    selectBox.type = "checkbox";
+    selectBox.checked = state.library.selectedKeys.has(word.key);
+    selectBox.dataset.selectWord = word.key;
+    selectBox.setAttribute("aria-label", `选择 ${word.word}`);
+    selectCell.append(selectBox);
 
     const englishCell = document.createElement("td");
     englishCell.dataset.label = "英文";
@@ -1723,7 +2335,13 @@ function renderLibrary() {
       wordPrimary,
       markControl("starred", "local", word.key, mark.starred ? "★" : "☆", mark.starred)
     );
-    englishCell.append(wordTitleRow, lower);
+    const groupTags = element("div", "word-group-tags");
+    if (state.library.showGroups) {
+      for (const id of wordGroupIds(word)) {
+        groupTags.append(element("span", "", groupName(id)));
+      }
+    }
+    englishCell.append(wordTitleRow, lower, groupTags);
 
     const meaningCell = document.createElement("td");
     meaningCell.dataset.label = "中文释义";
@@ -1784,10 +2402,18 @@ function renderLibrary() {
     );
     actionCell.append(actions);
 
-    row.append(englishCell, meaningCell, sourceCell, actionCell);
+    row.append(selectCell, englishCell, meaningCell, sourceCell, actionCell);
     elements.wordTableBody.append(row);
   }
 
+  const pageKeys = pageWords.map((word) => word.key);
+  const selectedOnPage = pageKeys.filter((key) => state.library.selectedKeys.has(key));
+  elements.selectAllWords.checked =
+    pageKeys.length > 0 && selectedOnPage.length === pageKeys.length;
+  elements.selectAllWords.indeterminate =
+    selectedOnPage.length > 0 && selectedOnPage.length < pageKeys.length;
+  elements.bulkGroupBar.hidden = state.library.selectedKeys.size === 0;
+  elements.bulkSelectionCount.textContent = String(state.library.selectedKeys.size);
   elements.pageInfo.textContent = `第 ${state.library.page} / ${totalPages} 页`;
   elements.prevPageButton.disabled = state.library.page <= 1;
   elements.nextPageButton.disabled = state.library.page >= totalPages;
@@ -1881,9 +2507,15 @@ function openEditDialog(key) {
   const word = state.wordMap.get(key);
   if (!word) return;
   elements.editWordKey.value = key;
-  elements.editWordEnglish.textContent = word.word;
+  elements.editWordEnglish.value = word.word;
   elements.editMeanings.value = formatMeanings(word.meanings);
   elements.editPartOfSpeech.value = word.partOfSpeech || "";
+  state.groupSelection.edit = wordGroupIds(word);
+  renderGroupChoices(
+    elements.editGroupPicker,
+    "edit",
+    state.groupSelection.edit
+  );
   elements.editWordDialog.showModal();
   setTimeout(() => elements.editMeanings.focus(), 30);
 }
@@ -1902,15 +2534,46 @@ async function saveEditedWord(event) {
     elements.editMeanings.focus();
     return;
   }
+  const english = validateEnglishInput(elements.editWordEnglish.value, state.maxInputChars);
+  if (!english) {
+    toast("英文格式不正确。", "error");
+    elements.editWordEnglish.focus();
+    return;
+  }
+  const nextKey = toWordKey(english);
+  if (nextKey !== key && state.wordMap.has(nextKey)) {
+    toast("英文单词已存在。", "error");
+    elements.editWordEnglish.focus();
+    return;
+  }
+  state.groupSelection.edit = selectedGroupValues(elements.editGroupPicker).filter((id) =>
+    validGroupIdSet().has(id)
+  );
   const record = {
     ...current,
+    key: nextKey,
+    word: english,
     meanings,
     partOfSpeech: normalizeSpaces(elements.editPartOfSpeech.value).slice(0, 30),
     recognized: true,
     source: "user",
     manualOverride: true,
+    groupIds: state.groupSelection.edit,
     updatedAt: Date.now(),
   };
+  if (nextKey !== key) {
+    await db.deleteWord(key);
+    if (state.learningProgress.local?.[key]) {
+      state.learningProgress.local[nextKey] = state.learningProgress.local[key];
+      delete state.learningProgress.local[key];
+      await persistLearningProgress("local");
+    }
+    if (state.wordMarks.local?.[key]) {
+      state.wordMarks.local[nextKey] = state.wordMarks.local[key];
+      delete state.wordMarks.local[key];
+      await persistWordMarks("local");
+    }
+  }
   await db.putWord(record);
   elements.editWordDialog.close();
   await refreshWordsFromDatabase();
@@ -2434,6 +3097,7 @@ async function importSharedWords(keys = null) {
       topic: word.topic || "",
       sourceNote: word.sourceNote || book.sourceNote || "",
       wordbookId: book.id,
+      groupIds: [...state.groupSelection.add],
     });
   }
   if (!records.length) {
@@ -2527,7 +3191,9 @@ function updateQuizPoolCount() {
   ).length;
   const count =
     wordbookId === "local"
-      ? eligibleQuizWords(state.words).filter((word) => !marks[word.key]?.familiar).length
+      ? eligibleQuizWords(state.words).filter(
+          (word) => !marks[word.key]?.familiar && wordMatchesQuizScope(word)
+        ).length
       : Math.max(0, (sharedBook?.count ?? 0) - familiarCount);
   elements.quizPoolCount.textContent = `可抽背词条：${count}`;
   elements.quizWordbookStatus.textContent =
@@ -3020,6 +3686,7 @@ async function finishMemorizeSession() {
   renderAll();
   renderMemorize();
   await updateMemorizeOverview();
+  applyPendingThemeIfIdle();
 }
 
 async function endMemorizeSessionEarly() {
@@ -3029,6 +3696,7 @@ async function endMemorizeSessionEarly() {
     await db.deleteSetting("activeMemorize").catch(() => {});
     state.memorizeSession = null;
     renderMemorize();
+    applyPendingThemeIfIdle();
     return;
   }
   if (window.confirm("结束本轮并保存已经做出的记忆评分吗？")) {
@@ -3067,7 +3735,11 @@ function createRound({
     ...word,
     key: word.key || toWordKey(word.word),
     recognized: word.recognized !== false && word.meanings?.length > 0,
-  })).filter((word) => !state.wordMarks[wordbookId]?.[word.key]?.familiar);
+  })).filter(
+    (word) =>
+      !state.wordMarks[wordbookId]?.[word.key]?.familiar &&
+      (wordbookId !== "local" || wordMatchesQuizScope(word))
+  );
   const queue = buildRoundQueue(normalizedPool, {
     mode: state.settings.mode,
     count,
@@ -3077,7 +3749,9 @@ function createRound({
     toast(
       poolKeys
         ? "没有可复习的错题，词条可能已被删除或缺少释义。"
-        : "词库中没有已识别释义的单词，请先添加词条。",
+        : wordbookId === "local" && selectedQuizScopeLabel() !== "全部分组"
+          ? "当前分组没有可抽背词条。"
+          : "词库中没有已识别释义的单词，请先添加词条。",
       "error"
     );
     return false;
@@ -3099,6 +3773,10 @@ function createRound({
     poolKeys: poolKeys ? [...poolKeys] : null,
     wordbookId,
     wordbookTitle: WORDBOOK_LABELS[wordbookId] || wordbookId,
+    scopeLabel:
+      wordbookId === "local"
+        ? selectedQuizScopeLabel()
+        : WORDBOOK_LABELS[wordbookId] || wordbookId,
     wordSnapshot,
     current: {
       key: queue.keys[0],
@@ -3197,10 +3875,10 @@ function startWrongReview() {
 function currentRoundWord() {
   if (!state.round?.current) return null;
   const current =
+    state.round.wordSnapshot?.[state.round.current.key] ||
     (state.round.wordbookId === "local"
       ? state.wordMap.get(state.round.current.key)
-      : null) ||
-    state.round.wordSnapshot?.[state.round.current.key];
+      : null);
   return current && current.recognized ? current : null;
 }
 
@@ -3229,8 +3907,8 @@ function renderQuiz() {
   const currentNumber = round.feedback ? answeredCount : answeredCount + 1;
   const questionType = round.current.type;
   elements.quizModeLabel.textContent = `${round.wordbookTitle || "本地词库"} · ${
-    MODE_LABELS[round.mode]
-  } · ${QUESTION_LABELS[questionType]}`;
+    round.scopeLabel || "全部分组"
+  } · ${MODE_LABELS[round.mode]} · ${QUESTION_LABELS[questionType]}`;
   elements.quizProgressLabel.textContent = round.feedback
     ? `已作答 ${answeredCount} / ${totalQuestions}`
     : `第 ${currentNumber} / ${totalQuestions} 题`;
@@ -3419,6 +4097,7 @@ async function finishActiveRound() {
     state.lastResult = null;
     renderQuiz();
     toast("本轮还没有作答记录。");
+    applyPendingThemeIfIdle();
     return;
   }
   const total = round.history.length;
@@ -3429,6 +4108,7 @@ async function finishActiveRound() {
     mode: round.mode,
     wordbookId: round.wordbookId || "local",
     wordbookTitle: round.wordbookTitle || WORDBOOK_LABELS.local,
+    scopeLabel: round.scopeLabel || "全部分组",
     label: round.label,
     total,
     correct,
@@ -3456,6 +4136,7 @@ async function finishActiveRound() {
   renderRoundResult(saved);
   toast("本轮成绩已保存。");
   await recordCheckin({ automatic: true });
+  applyPendingThemeIfIdle();
 }
 
 function renderRoundResult(session) {
@@ -3473,6 +4154,7 @@ function renderRoundResult(session) {
   elements.resultTotal.textContent = String(session.total);
   elements.resultCorrect.textContent = String(session.correct);
   elements.resultWrong.textContent = String(session.wrong);
+  elements.resultScope.textContent = `抽背范围：${session.scopeLabel || "全部分组"}`;
   clearElement(elements.resultWrongList);
   elements.resultWrongList.hidden = !session.wrongWords?.length;
   for (const word of session.wrongWords || []) {
@@ -3641,6 +4323,7 @@ function exportJson() {
     exportedAt: new Date().toISOString(),
     words: state.words,
     sessions: state.sessions,
+    groups: state.groups,
     learningProgress: state.learningProgress,
     wordMarks: state.wordMarks,
     settings: {
@@ -3649,6 +4332,8 @@ function exportJson() {
       wordbook: state.settings.wordbook,
       memorizeCount: state.settings.memorizeCount,
       memorizeWordbook: state.settings.memorizeWordbook,
+      quizGroupIds: state.settings.quizGroupIds,
+      autoSyncEnabled: state.settings.autoSyncEnabled,
       checkinDates: state.settings.checkinDates,
       voiceURI: state.settings.voiceURI,
       rate: state.settings.rate,
@@ -3684,6 +4369,7 @@ function exportCsv() {
     "topic",
     "sourceNote",
     "wordbookId",
+    "groups",
   ];
   const lines = [headers.join(",")];
   for (const word of state.words) {
@@ -3709,6 +4395,7 @@ function exportCsv() {
         word.topic || "",
         word.sourceNote || "",
         word.wordbookId || "",
+        wordGroupIds(word).map(groupName).join("；"),
       ]
         .map(csvEscape)
         .join(",")
@@ -3813,6 +4500,17 @@ function normalizeImportedWord(raw) {
           .filter(Boolean);
   const exampleEn = normalizeSpaces(raw.exampleEn ?? raw.example?.en ?? raw["例句英文"]);
   const exampleZh = normalizeSpaces(raw.exampleZh ?? raw.example?.zh ?? raw["例句中文"]);
+  const groupNames = listValue(raw.groups ?? raw["分组"]);
+  const groupIdsFromNames = groupNames
+    .map(
+      (name) =>
+        state.groups.find(
+          (group) =>
+            group.name.toLocaleLowerCase("zh-CN") ===
+            name.toLocaleLowerCase("zh-CN")
+        )?.id
+    )
+    .filter(Boolean);
   return {
     key: toWordKey(word),
     word,
@@ -3839,6 +4537,9 @@ function normalizeImportedWord(raw) {
     topic: normalizeSpaces(raw.topic || ""),
     sourceNote: normalizeSpaces(raw.sourceNote || ""),
     wordbookId: normalizeSpaces(raw.wordbookId || ""),
+    groupIds: [
+      ...new Set([...normalizeGroupIds(raw.groupIds), ...groupIdsFromNames]),
+    ],
   };
 }
 
@@ -3854,6 +4555,7 @@ async function importFile(file) {
     let importedSettings = null;
     let importedProgress = null;
     let importedMarks = null;
+    let importedGroups = null;
     if (extension === "csv" || (!text.trim().startsWith("{") && !text.trim().startsWith("["))) {
       rawWords = parseCsv(text);
     } else {
@@ -3870,8 +4572,14 @@ async function importFile(file) {
         payload?.wordMarks && typeof payload.wordMarks === "object"
           ? payload.wordMarks
           : null;
+      importedGroups = Array.isArray(payload?.groups) ? payload.groups : null;
     }
     if (!Array.isArray(rawWords)) throw new Error("备份中缺少 words 数组。");
+
+    if (importedGroups) {
+      state.groups = normalizeGroups([...state.groups, ...importedGroups]);
+      await saveLibraryGroups();
+    }
 
     const importedWords = rawWords.map(normalizeImportedWord).filter(Boolean);
     let added = 0;
@@ -3880,6 +4588,11 @@ async function importFile(file) {
     const updates = [];
     for (const incoming of importedWords) {
       const existing = state.wordMap.get(incoming.key);
+      if (existing) {
+        incoming.groupIds = [
+          ...new Set([...normalizeGroupIds(existing.groupIds), ...incoming.groupIds]),
+        ];
+      }
       if (existing?.manualOverride && !incoming.manualOverride) {
         keptManual += 1;
         continue;
@@ -3938,6 +4651,11 @@ async function importFile(file) {
       }
       if (MEMORY_BOOK_IDS.includes(importedSettings.memorizeWordbook)) {
         state.settings.memorizeWordbook = importedSettings.memorizeWordbook;
+      }
+      state.settings.quizGroupIds = normalizeGroupIds(importedSettings.quizGroupIds);
+      if (!state.settings.quizGroupIds.length) state.settings.quizGroupIds = ["all"];
+      if (typeof importedSettings.autoSyncEnabled === "boolean") {
+        state.settings.autoSyncEnabled = importedSettings.autoSyncEnabled;
       }
       const rate = Number(importedSettings.rate);
       if (Number.isFinite(rate)) state.settings.rate = Math.min(1.5, Math.max(0.5, rate));
@@ -3998,6 +4716,28 @@ function bindEvents() {
   for (const button of $$(".nav-button")) {
     button.addEventListener("click", () => switchView(button.dataset.view));
   }
+  elements.themeButton.addEventListener("click", () => {
+    renderThemeDialog();
+    elements.themeDialog.showModal();
+  });
+  elements.themePreviewGrid.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-theme-id]");
+    if (!button) return;
+    const theme = themeById(button.dataset.themeId);
+    if (theme) applyTheme(theme, { manual: true });
+  });
+  elements.shuffleThemeButton.addEventListener("click", () => {
+    const current = themeById(state.theme.activeId) || DAILY_THEMES[0];
+    applyTheme(themeAfter(current.id), { manual: true });
+  });
+  elements.restoreThemeButton.addEventListener("click", () => {
+    try {
+      localStorage.removeItem(`${THEME_STORAGE_PREFIX}${state.theme.dateKey}`);
+    } catch {
+      // Ignore storage restrictions.
+    }
+    applyTheme(themeForDate(state.theme.dateKey), { manual: false });
+  });
   elements.accountButton.addEventListener("click", () => {
     if (!state.cloud.configured) {
       elements.loginError.textContent =
@@ -4014,13 +4754,34 @@ function bindEvents() {
   });
   elements.loginForm.addEventListener("submit", handleCloudLogin);
   elements.syncNowButton.addEventListener("click", handleCloudSync);
+  elements.conflictKeepLocal.addEventListener("click", () =>
+    handleConflictChoice("local")
+  );
+  elements.conflictUseCloud.addEventListener("click", () =>
+    handleConflictChoice("cloud")
+  );
+  elements.conflictMerge.addEventListener("click", () =>
+    handleConflictChoice("merge")
+  );
+  elements.autoSyncToggle.addEventListener("change", async () => {
+    state.settings.autoSyncEnabled = elements.autoSyncToggle.checked;
+    state.cloud.setAutoSyncEnabled(state.settings.autoSyncEnabled);
+    await saveSettings();
+    if (state.settings.autoSyncEnabled && state.cloud.signedIn) {
+      state.cloud.syncNow({ reason: "auto-enabled" }).catch(() => {});
+    }
+  });
+  elements.serviceState.addEventListener("click", () => {
+    if (state.cloud.signedIn && state.cloud.getState().status === "error") {
+      handleCloudSync();
+    }
+  });
   elements.logoutButton.addEventListener("click", handleCloudLogout);
   elements.changePasswordForm.addEventListener("submit", handlePasswordChange);
   window.addEventListener("vocab-cloud-applied", async () => {
     if (!state.initialized) return;
     try {
       await reloadAfterCloudChange();
-      toast("检测到云端更新，已同步到本机。");
     } catch (error) {
       toast(`应用云端更新失败：${error.message}`, "error", 5500);
     }
@@ -4045,6 +4806,31 @@ function bindEvents() {
     elements.bulkWords.value = "";
     elements.singleWord.focus();
   });
+  for (const [container, mode] of [
+    [elements.addGroupPicker, "add"],
+    [elements.editGroupPicker, "edit"],
+    [elements.quizGroupPicker, "quiz"],
+  ]) {
+    container.addEventListener("change", async (event) => {
+      const input = event.target.closest("[data-group-choice]");
+      if (!input) return;
+      if (mode === "quiz") {
+        if (input.value === "all" && input.checked) {
+          state.settings.quizGroupIds = ["all"];
+        } else {
+          const selected = selectedGroupValues(elements.quizGroupPicker).filter(
+            (value) => value !== "all"
+          );
+          state.settings.quizGroupIds = selected.length ? selected : ["none"];
+        }
+        await saveSettings();
+        renderGroupControls();
+        updateQuizPoolCount();
+      } else {
+        state.groupSelection[mode] = selectedGroupValues(container);
+      }
+    });
+  }
   elements.retryFailedButton.addEventListener("click", retryFailedRecognition);
   elements.checkInButton.addEventListener("click", () => recordCheckin());
   elements.installPwaButton.addEventListener("click", installPwa);
@@ -4089,11 +4875,78 @@ function bindEvents() {
     state.library.page += 1;
     renderLibrary();
   });
+  elements.libraryGroupFilter.addEventListener("change", () => {
+    state.library.groupFilter = elements.libraryGroupFilter.value;
+    state.library.page = 1;
+    renderLibrary();
+  });
+  elements.clearLibraryFilters.addEventListener("click", () => {
+    state.library.groupFilter = "all";
+    state.library.markFilter = "all";
+    state.library.query = "";
+    state.library.page = 1;
+    elements.librarySearch.value = "";
+    renderGroupControls();
+    renderLibrary();
+  });
+  elements.manageGroupsButton.addEventListener("click", () => {
+    renderGroupManager();
+    elements.groupsDialog.showModal();
+  });
+  elements.toggleGroupTags.addEventListener("click", () => {
+    state.library.showGroups = !state.library.showGroups;
+    renderLibrary();
+  });
+  elements.createGroupForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const created = await createGroup(elements.newGroupName.value);
+    if (created) {
+      elements.newGroupName.value = "";
+      elements.newGroupName.focus();
+    }
+  });
+  elements.groupManageList.addEventListener("click", async (event) => {
+    const rename = event.target.closest("[data-rename-group]");
+    if (rename) {
+      await renameGroup(rename.dataset.renameGroup);
+      return;
+    }
+    const remove = event.target.closest("[data-delete-group]");
+    if (remove) await deleteGroup(remove.dataset.deleteGroup);
+  });
   elements.libraryFilterBar.addEventListener("click", (event) => {
     const button = event.target.closest("[data-library-filter]");
     if (!button) return;
     state.library.markFilter = button.dataset.libraryFilter;
     state.library.page = 1;
+    renderLibrary();
+  });
+  elements.bulkAddGroupButton.addEventListener("click", () => applyBulkGroupOperation("add"));
+  elements.bulkRemoveGroupButton.addEventListener("click", () =>
+    applyBulkGroupOperation("remove")
+  );
+  elements.bulkMoveGroupButton.addEventListener("click", () =>
+    applyBulkGroupOperation("move")
+  );
+  elements.bulkClearSelectionButton.addEventListener("click", () => {
+    state.library.selectedKeys.clear();
+    renderLibrary();
+  });
+  elements.selectAllWords.addEventListener("change", () => {
+    for (const word of filteredWords().slice(
+      (state.library.page - 1) * state.library.pageSize,
+      state.library.page * state.library.pageSize
+    )) {
+      if (elements.selectAllWords.checked) state.library.selectedKeys.add(word.key);
+      else state.library.selectedKeys.delete(word.key);
+    }
+    renderLibrary();
+  });
+  elements.wordTableBody.addEventListener("change", (event) => {
+    const checkbox = event.target.closest("[data-select-word]");
+    if (!checkbox) return;
+    if (checkbox.checked) state.library.selectedKeys.add(checkbox.dataset.selectWord);
+    else state.library.selectedKeys.delete(checkbox.dataset.selectWord);
     renderLibrary();
   });
   elements.wordTableBody.addEventListener("click", handleWordTableAction);
@@ -4167,6 +5020,7 @@ function bindEvents() {
   elements.quizWordbook.addEventListener("change", async () => {
     state.settings.wordbook = elements.quizWordbook.value;
     await saveSettings();
+    renderGroupControls();
     updateQuizPoolCount();
     if (state.settings.wordbook !== "local") {
       toast("首次使用该词书时会下载并缓存，之后可离线抽背。");
@@ -4318,6 +5172,7 @@ async function initialize() {
     return;
   }
   applySettingsToForm();
+  initializeDailyTheme();
   renderDailyExperience();
   renderServiceState();
   renderAIStatus();

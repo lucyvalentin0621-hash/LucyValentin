@@ -66,10 +66,14 @@ export class CloudService {
     this.lastSyncAt = 0;
     this.listeners = new Set();
     this.syncPromise = null;
+    this.syncQueued = false;
     this.syncTimer = null;
     this.pollTimer = null;
     this.applyingRemote = false;
     this.initialized = false;
+    this.autoSyncEnabled = true;
+    this.conflicts = [];
+    this.syncProgress = null;
   }
 
   get configured() {
@@ -99,6 +103,13 @@ export class CloudService {
       error: this.error,
       lastSyncAt: this.lastSyncAt,
       syncing: Boolean(this.syncPromise),
+      autoSyncEnabled: this.autoSyncEnabled,
+      conflicts: this.conflicts.map((conflict) => ({
+        id: conflict.id,
+        collection: conflict.collection,
+        recordKey: conflict.record_key,
+      })),
+      syncProgress: this.syncProgress,
     };
   }
 
@@ -116,6 +127,15 @@ export class CloudService {
   setStatus(status, error = "") {
     this.status = status;
     this.error = error;
+    this.emit();
+  }
+
+  setAutoSyncEnabled(enabled) {
+    this.autoSyncEnabled = enabled !== false;
+    if (!this.autoSyncEnabled) {
+      clearTimeout(this.syncTimer);
+      if (this.signedIn) this.setStatus("local");
+    }
     this.emit();
   }
 
@@ -304,6 +324,7 @@ export class CloudService {
       // Local logout and cache removal still proceed after a successful sync.
     }
     this.saveSession(null);
+    this.conflicts = [];
     await db.deleteAllUserData();
     this.lastSyncAt = 0;
     this.setStatus("guest");
@@ -368,7 +389,9 @@ export class CloudService {
       if (!this.applyingRemote && this.signedIn) this.scheduleSync();
     });
     globalThis.addEventListener?.("online", () => {
-      if (this.signedIn) this.syncNow({ reason: "online" }).catch(() => {});
+      if (this.signedIn && this.autoSyncEnabled) {
+        this.syncNow({ reason: "online" }).catch(() => {});
+      }
     });
     globalThis.addEventListener?.("offline", () => {
       if (this.signedIn) this.setStatus("offline");
@@ -377,13 +400,19 @@ export class CloudService {
       if (
         document.visibilityState === "visible" &&
         this.signedIn &&
+        this.autoSyncEnabled &&
         Date.now() - this.lastSyncAt > POLL_INTERVAL_MS
       ) {
         this.syncNow({ reason: "visible" }).catch(() => {});
       }
     });
     this.pollTimer = setInterval(() => {
-      if (this.signedIn && navigator.onLine && document.visibilityState === "visible") {
+      if (
+        this.signedIn &&
+        this.autoSyncEnabled &&
+        navigator.onLine &&
+        document.visibilityState === "visible"
+      ) {
         this.syncNow({ reason: "poll" }).catch(() => {});
       }
     }, POLL_INTERVAL_MS);
@@ -411,14 +440,25 @@ export class CloudService {
         return;
       }
       await db.setSetting("cloudOwnerId", this.user.id, { silent: true });
-      await this.syncNow({ reason: "startup" });
+      this.lastSyncAt = Number(await db.getSetting("lastCloudSyncAt", 0)) || 0;
+      if (this.autoSyncEnabled) {
+        await this.syncNow({ reason: "startup" });
+      } else {
+        this.setStatus("local");
+      }
     } catch (error) {
       this.setStatus(navigator.onLine ? "error" : "offline", error.message);
     }
   }
 
   scheduleSync() {
+    if (!this.signedIn) return;
+    if (!this.autoSyncEnabled) {
+      this.setStatus("local");
+      return;
+    }
     clearTimeout(this.syncTimer);
+    this.setStatus("local");
     this.syncTimer = setTimeout(() => {
       this.syncNow({ reason: "local-change" }).catch(() => {});
     }, SYNC_DELAY_MS);
@@ -431,7 +471,10 @@ export class CloudService {
       this.setStatus("offline");
       throw new Error("当前离线，修改会保留在本机，联网后自动同步。");
     }
-    if (this.syncPromise && !force) return this.syncPromise;
+    if (this.syncPromise && !force) {
+      this.syncQueued = true;
+      return this.syncPromise;
+    }
     if (this.syncPromise) await this.syncPromise.catch(() => {});
 
     this.syncPromise = this.performSync(reason);
@@ -439,16 +482,23 @@ export class CloudService {
       return await this.syncPromise;
     } finally {
       this.syncPromise = null;
+      if (this.syncQueued && this.autoSyncEnabled) {
+        this.syncQueued = false;
+        setTimeout(() => {
+          this.syncNow({ reason: "queued", force: true }).catch(() => {});
+        }, 80);
+      }
     }
   }
 
   async buildLocalMaps() {
     await db.ensureSessionSyncIds();
     const memoryBookIds = ["local", "ielts", "dse", "cet4", "cet6", "trending"];
-    const [words, sessions, settings, tombstones, ...trackedSettingRecords] = await Promise.all([
+    const [words, sessions, settings, groupSettings, tombstones, ...trackedSettingRecords] = await Promise.all([
       db.getAllWords(),
       db.getAllSessions(1000),
       db.getSettingRecord("userSettings"),
+      db.getSettingRecord("libraryGroups"),
       db.getAllTombstones(),
       ...memoryBookIds.map((id) =>
         db.getSettingRecord(`learningProgress:${id}`)
@@ -489,6 +539,15 @@ export class CloudService {
         record_key: "userSettings",
         payload: settings.value,
         updated_at: Number(settings.updatedAt || Date.now()),
+        deleted_at: null,
+      });
+    }
+    if (groupSettings?.value) {
+      records.set(recordId("settings", "libraryGroups"), {
+        collection: "settings",
+        record_key: "libraryGroups",
+        payload: groupSettings.value,
+        updated_at: Number(groupSettings.updatedAt || Date.now()),
         deleted_at: null,
       });
     }
@@ -586,6 +645,7 @@ export class CloudService {
     if (
       remote.collection === "settings" &&
       (remote.record_key === "userSettings" ||
+        remote.record_key === "libraryGroups" ||
         String(remote.record_key).startsWith("learningProgress:") ||
         String(remote.record_key).startsWith("wordMarks:"))
     ) {
@@ -601,6 +661,8 @@ export class CloudService {
   }
 
   async uploadRecords(records) {
+    this.syncProgress = { completed: 0, total: records.length };
+    this.emit();
     for (let index = 0; index < records.length; index += UPSERT_SIZE) {
       const chunk = records.slice(index, index + UPSERT_SIZE);
       const response = await this.authRest(
@@ -626,7 +688,14 @@ export class CloudService {
         const data = safeJson(await response.text());
         throw new Error(errorMessage(data, `上传云端数据失败（HTTP ${response.status}）。`));
       }
+      this.syncProgress = {
+        completed: Math.min(records.length, index + chunk.length),
+        total: records.length,
+      };
+      this.emit();
     }
+    this.syncProgress = null;
+    this.emit();
   }
 
   async performSync(reason) {
@@ -645,6 +714,7 @@ export class CloudService {
         remoteRows.map((row) => [recordId(row.collection, row.record_key), row])
       );
       const recordsToUpload = [];
+      const conflicts = [];
       const obsoleteTombstoneIds = [];
       let appliedRemote = false;
       const allIds = new Set([
@@ -667,6 +737,26 @@ export class CloudService {
         const remoteTime = Number(
           remote?.deleted_at || remote?.updated_at || 0
         );
+        const payloadChanged =
+          localRecord &&
+          remote &&
+          !remote.deleted_at &&
+          JSON.stringify(localRecord.payload) !== JSON.stringify(remote.payload);
+        if (
+          this.lastSyncAt > 0 &&
+          payloadChanged &&
+          localTime > this.lastSyncAt &&
+          remoteTime > this.lastSyncAt
+        ) {
+          conflicts.push({
+            id,
+            collection: String(localRecord.collection),
+            record_key: String(localRecord.record_key),
+            local: localRecord,
+            remote,
+          });
+          continue;
+        }
 
         if (remote && remoteTime > localTime) {
           this.applyingRemote = true;
@@ -706,7 +796,8 @@ export class CloudService {
       }
       this.lastSyncAt = Date.now();
       await db.setSetting("lastCloudSyncAt", this.lastSyncAt, { silent: true });
-      this.setStatus("synced");
+      this.conflicts = conflicts;
+      this.setStatus(conflicts.length ? "conflict" : "synced");
       if (appliedRemote) {
         globalThis.dispatchEvent?.(
           new CustomEvent("vocab-cloud-applied", {
@@ -719,9 +810,97 @@ export class CloudService {
         downloaded: appliedRemote ? 1 : 0,
       };
     } catch (error) {
+      this.syncProgress = null;
       this.setStatus(navigator.onLine ? "error" : "offline", error.message);
       throw error;
     }
+  }
+
+  mergeConflictPayload(localPayload, remotePayload) {
+    if (Array.isArray(localPayload) && Array.isArray(remotePayload)) {
+      return [...new Map(
+        [...remotePayload, ...localPayload].map((item, index) => [
+          item?.id || item?.key || `${index}:${JSON.stringify(item)}`,
+          item,
+        ])
+      ).values()];
+    }
+    if (
+      localPayload &&
+      remotePayload &&
+      typeof localPayload === "object" &&
+      typeof remotePayload === "object"
+    ) {
+      if (localPayload.key && localPayload.word && remotePayload.word) {
+        const meanings = [
+          ...new Set([
+            ...(Array.isArray(remotePayload.meanings) ? remotePayload.meanings : []),
+            ...(Array.isArray(localPayload.meanings) ? localPayload.meanings : []),
+          ]),
+        ];
+        const groupIds = [
+          ...new Set([
+            ...(Array.isArray(remotePayload.groupIds) ? remotePayload.groupIds : []),
+            ...(Array.isArray(localPayload.groupIds) ? localPayload.groupIds : []),
+          ]),
+        ];
+        return {
+          ...remotePayload,
+          ...localPayload,
+          meanings,
+          groupIds,
+          correctCount: Math.max(
+            Number(remotePayload.correctCount || 0),
+            Number(localPayload.correctCount || 0)
+          ),
+          wrongCount: Math.max(
+            Number(remotePayload.wrongCount || 0),
+            Number(localPayload.wrongCount || 0)
+          ),
+        };
+      }
+      return { ...remotePayload, ...localPayload };
+    }
+    return localPayload;
+  }
+
+  async resolveConflict(id, choice) {
+    const conflict = this.conflicts.find((item) => item.id === id);
+    if (!conflict) throw new Error("冲突已经不存在。");
+    if (choice === "cloud") {
+      this.applyingRemote = true;
+      try {
+        await this.applyRemoteRecord(conflict.remote);
+      } finally {
+        this.applyingRemote = false;
+      }
+    } else if (choice === "local") {
+      await this.uploadRecords([conflict.local]);
+    } else if (choice === "merge") {
+      const payload = this.mergeConflictPayload(
+        conflict.local.payload,
+        conflict.remote.payload
+      );
+      if (conflict.collection === "words") {
+        await db.putWord(
+          { ...payload, key: conflict.record_key, updatedAt: Date.now() },
+          { silent: true }
+        );
+      } else if (conflict.collection === "settings") {
+        await db.setSetting(conflict.record_key, payload, { silent: true });
+      }
+      await this.uploadRecords([
+        {
+          ...conflict.local,
+          payload,
+          updated_at: Date.now(),
+        },
+      ]);
+    } else {
+      throw new Error("未知的冲突处理方式。");
+    }
+    this.conflicts = this.conflicts.filter((item) => item.id !== id);
+    this.setStatus(this.conflicts.length ? "conflict" : "synced");
   }
 
   async deleteAllCloudData() {

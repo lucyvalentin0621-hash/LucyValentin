@@ -349,7 +349,7 @@ try {
     headless: true,
   });
   const context = await browser.newContext({
-    viewport: { width: 1360, height: 900 },
+    viewport: { width: 1440, height: 900 },
     acceptDownloads: true,
   });
   await context.addInitScript(({ injectedCloudUrl }) => {
@@ -538,6 +538,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 10);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
   assert.equal(await page.locator("#libraryCount").textContent(), "10");
+  const stableThemeId = await page.evaluate(() => document.body.dataset.theme);
 
   // IndexedDB survives a full page reload.
   await page.reload({ waitUntil: "networkidle" });
@@ -545,6 +546,275 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 10);
   assert.match(await page.locator("#wordTableBody").textContent(), /look forward to/);
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
+  assert.equal(await page.evaluate(() => document.body.dataset.theme), stableThemeId);
+
+  // Themes stay stable during the day, can be previewed manually, and restore cleanly.
+  await page.locator("#themeButton").click();
+  assert.equal(await page.locator(".theme-preview-card").count(), 7);
+  assert.equal(await page.locator("#themeAttribution a").count(), 1);
+  const dailyThemeId = await page.evaluate(() => document.body.dataset.theme);
+  const alternateTheme = page.locator(".theme-preview-card:not(.is-active)").first();
+  const alternateThemeId = await alternateTheme.getAttribute("data-theme-id");
+  await page.evaluate(() => window.scrollTo(0, 120));
+  const scrollBeforeTheme = await page.evaluate(() => window.scrollY);
+  await alternateTheme.click();
+  assert.equal(await page.evaluate(() => document.body.dataset.theme), alternateThemeId);
+  assert.ok(
+    Math.abs((await page.evaluate(() => window.scrollY)) - scrollBeforeTheme) <= 2
+  );
+  await page.locator('[data-close-dialog="themeDialog"]').click();
+  await page.reload({ waitUntil: "networkidle" });
+  assert.equal(await page.evaluate(() => document.body.dataset.theme), alternateThemeId);
+  await page.locator("#themeButton").click();
+  await page.evaluate(() => {
+    document.querySelector("#themeBackdropImage").src = "/missing-theme.webp";
+    document.querySelector(".hero-art").src = "/missing-theme.webp";
+  });
+  await page.waitForFunction(
+    () => document.querySelector("#themeBackdropImage")?.hidden === true
+  );
+  await page.waitForFunction(() =>
+    document.querySelector(".hero-art")?.src.includes("journey-landscape.svg")
+  );
+  await page.locator("#restoreThemeButton").click();
+  await page.waitForFunction(
+    () => document.querySelector("#themeBackdropImage")?.hidden === false
+  );
+  assert.equal(await page.evaluate(() => document.body.dataset.theme), dailyThemeId);
+  await page.locator('[data-close-dialog="themeDialog"]').click();
+
+  // Groups can be created, assigned in bulk, filtered and used as a quiz scope.
+  await page.locator("#manageGroupsButton").click();
+  for (const name of ["四级词汇", "复习清单"]) {
+    await page.locator("#newGroupName").fill(name);
+    await page.locator("#createGroupForm button[type=submit]").click();
+    await page.waitForFunction(
+      (groupName) => document.querySelector("#groupManageList")?.textContent.includes(groupName),
+      name
+    );
+  }
+  await page.locator('[data-close-dialog="groupsDialog"]').click();
+
+  const groupChoice = (container, name) =>
+    page
+      .locator(`${container} .group-choice`)
+      .filter({ hasText: name })
+      .locator('input[type="checkbox"]');
+  await groupChoice("#addGroupPicker", "四级词汇").check();
+  await page.locator("#singleWord").fill("groupword 分类测试");
+  await page.locator("#addSingleButton").click();
+  await page.waitForFunction(() => document.querySelector("#recognitionTitle")?.textContent === "保存完成");
+  const tempGroupRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^groupword$/i }) });
+  await tempGroupRow.waitFor();
+  assert.match(await tempGroupRow.textContent(), /四级词汇/);
+  await tempGroupRow.locator('[data-action="edit"]').click();
+  await page.locator("#editWordEnglish").fill("groupwordtwo");
+  assert.equal(
+    await groupChoice("#editGroupPicker", "四级词汇").isChecked(),
+    true
+  );
+  await page.locator("#saveWordEditButton").click();
+  await page.waitForFunction(() => !document.querySelector("#editWordDialog")?.open);
+  const renamedGroupRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^groupwordtwo$/i }) });
+  await renamedGroupRow.waitFor();
+  assert.match(await renamedGroupRow.textContent(), /四级词汇/);
+  page.once("dialog", (dialog) => dialog.accept());
+  await renamedGroupRow.locator('[data-action="delete"]').click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator('[data-select-word="environment"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "四级词汇" });
+  await page.locator("#bulkAddGroupButton").click();
+  await page.waitForFunction(() => document.querySelector("#bulkGroupBar")?.hidden === true);
+  await page.locator("#libraryGroupFilter").selectOption({ label: "四级词汇 (2)" });
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 2);
+  assert.match(await page.locator("#wordTableBody").textContent(), /apple/i);
+  assert.match(await page.locator("#wordTableBody").textContent(), /environment/i);
+
+  await page.locator("#libraryGroupFilter").selectOption("all");
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "复习清单" });
+  await page.locator("#bulkAddGroupButton").click();
+  await page.locator("#libraryGroupFilter").selectOption({ label: "复习清单 (1)" });
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.match(await page.locator("#wordTableBody").textContent(), /apple/i);
+  await page.locator("#libraryGroupFilter").selectOption("all");
+
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "四级词汇" });
+  await page.locator("#bulkRemoveGroupButton").click();
+  await page.waitForFunction(() => document.querySelector("#bulkGroupBar")?.hidden === true);
+  await page.locator("#libraryGroupFilter").selectOption({ label: "四级词汇 (1)" });
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  assert.match(await page.locator("#wordTableBody").textContent(), /environment/i);
+  await page.locator("#libraryGroupFilter").selectOption("all");
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "四级词汇" });
+  await page.locator("#bulkAddGroupButton").click();
+  await page.waitForFunction(() => document.querySelector("#bulkGroupBar")?.hidden === true);
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "四级词汇" });
+  await page.locator("#bulkMoveGroupButton").click();
+  await page.waitForFunction(() => document.querySelector("#bulkGroupBar")?.hidden === true);
+  await page.locator('[data-select-word="apple"]').check();
+  await page.locator("#bulkGroupSelect").selectOption({ label: "复习清单" });
+  await page.locator("#bulkAddGroupButton").click();
+  await page.waitForFunction(() => document.querySelector("#bulkGroupBar")?.hidden === true);
+  await page.locator("#libraryGroupFilter").selectOption("all");
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+  await page.locator("#libraryGroupFilter").selectOption({ label: "四级词汇 (2)" });
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 2);
+  await page.locator("#libraryGroupFilter").selectOption("all");
+
+  await page.locator('[data-view="study"]').click();
+  await page.locator("#quizWordbook").selectOption("local");
+  await groupChoice("#quizGroupPicker", "全部").uncheck();
+  await groupChoice("#quizGroupPicker", "四级词汇").check();
+  await groupChoice("#quizGroupPicker", "复习清单").check();
+  await page.waitForFunction(() =>
+    document.querySelector("#quizPoolCount")?.textContent.includes("2")
+  );
+  await page.reload({ waitUntil: "networkidle" });
+  await page.locator('[data-view="study"]').click();
+  await page.waitForFunction(() =>
+    document.querySelector("#quizPoolCount")?.textContent.includes("2")
+  );
+  assert.equal(
+    await groupChoice("#quizGroupPicker", "四级词汇").isChecked(),
+    true
+  );
+  assert.equal(
+    await groupChoice("#quizGroupPicker", "复习清单").isChecked(),
+    true
+  );
+  await page.locator("#quizMode").selectOption("en-zh");
+  await page.locator("#quizCount").selectOption("all");
+  await page.locator("#startQuizButton").click();
+  const scopedWords = new Set();
+  for (let index = 0; index < 2; index += 1) {
+    const scopedWord = (await page.locator("#questionPrompt").innerText()).split("\n").at(-1).trim().toLowerCase();
+    assert.equal(scopedWords.has(scopedWord), false);
+    scopedWords.add(scopedWord);
+    await page.locator("#answerInput").fill(WORDS[scopedWord].meanings[0]);
+    await page.locator("#submitAnswerButton").click();
+    await page.locator("#answerFeedback").waitFor({ state: "visible" });
+    await page.locator("#nextQuestionButton").click();
+    if (index < 1) {
+      await page.waitForFunction(() => document.querySelector("#answerFeedback")?.hidden === true);
+    }
+  }
+  await page.locator("#roundResult").waitFor({ state: "visible" });
+  assert.match(await page.locator("#resultScope").textContent(), /四级词汇/);
+  assert.match(await page.locator("#resultScope").textContent(), /复习清单/);
+
+  await page.locator('[data-view="library"]').click();
+  await page.locator("#manageGroupsButton").click();
+  await page.locator("#newGroupName").fill("空组");
+  await page.locator("#createGroupForm button[type=submit]").click();
+  await page.locator('[data-close-dialog="groupsDialog"]').click();
+  await page.locator('[data-view="study"]').click();
+  await groupChoice("#quizGroupPicker", "全部").uncheck();
+  await groupChoice("#quizGroupPicker", "四级词汇").uncheck();
+  await groupChoice("#quizGroupPicker", "复习清单").uncheck();
+  await groupChoice("#quizGroupPicker", "空组").check();
+  await page.waitForFunction(() =>
+    document.querySelector("#quizPoolCount")?.textContent.includes("0")
+  );
+  assert.equal(await page.locator("#startQuizButton").isDisabled(), true);
+  await groupChoice("#quizGroupPicker", "全部").check();
+  await page.waitForFunction(() =>
+    document.querySelector("#quizPoolCount")?.textContent.includes("10")
+  );
+  await page.locator('[data-view="library"]').click();
+
+  await page.locator("#manageGroupsButton").click();
+  const groupDialogHandler = async (dialog) => {
+    if (dialog.type() === "prompt") await dialog.accept("复习清单");
+    else await dialog.accept();
+  };
+  page.on("dialog", groupDialogHandler);
+  const fourGroupRow = page
+    .locator("#groupManageList .group-manage-row")
+    .filter({ hasText: "四级词汇" });
+  await fourGroupRow.locator("[data-delete-group]").click();
+  await page.waitForFunction(
+    () => !document.querySelector("#groupManageList")?.textContent.includes("四级词汇")
+  );
+  page.off("dialog", groupDialogHandler);
+  const reviewGroupRow = page
+    .locator("#groupManageList .group-manage-row")
+    .filter({ hasText: "复习清单" });
+  const renameHandler = async (dialog) => dialog.accept("复习组");
+  page.once("dialog", renameHandler);
+  await reviewGroupRow.locator("[data-rename-group]").click();
+  await page.waitForFunction(
+    () => document.querySelector("#groupManageList")?.textContent.includes("复习组")
+  );
+  await page.locator('[data-close-dialog="groupsDialog"]').click();
+  assert.equal(await page.locator("#libraryCount").textContent(), "10");
+  await page.locator("#libraryGroupFilter").selectOption({ label: "复习组 (2)" });
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 2);
+  await page.locator("#libraryGroupFilter").selectOption("all");
+
+  // Automatic sync can be disabled, and a real two-sided edit is resolved without a modal.
+  await page.locator("#singleWord").fill("conflictword 初始义");
+  await page.locator("#addSingleButton").click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "11");
+  const ownerId = cloudUsers.get("owner@example.com").id;
+  const conflictRecordKey = `${ownerId}\u001fwords\u001fconflictword`;
+  await waitForCondition(
+    () => cloudRecords.has(conflictRecordKey) && !cloudRecords.get(conflictRecordKey).deleted_at,
+    "Conflict test word was not synced"
+  );
+  await page.locator("#accountButton").click();
+  await page.locator("#autoSyncToggle").uncheck();
+  await page.locator('[data-close-dialog="accountDialog"]').click();
+  const conflictRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^conflictword$/i }) });
+  await conflictRow.locator('[data-action="edit"]').click();
+  await page.locator("#editMeanings").fill("本机义");
+  await page.locator("#saveWordEditButton").click();
+  await page.waitForFunction(() => !document.querySelector("#editWordDialog")?.open);
+  await page.waitForFunction(
+    () => document.querySelector("#serviceStateText")?.textContent === "已保存到本地"
+  );
+  const remoteConflict = cloudRecords.get(conflictRecordKey);
+  remoteConflict.payload = { ...remoteConflict.payload, meanings: ["云端义"] };
+  remoteConflict.updated_at = Date.now() + 5000;
+  await page.evaluate(() => window.scrollTo(0, 180));
+  const syncScrollBefore = await page.evaluate(() => window.scrollY);
+  await page.locator("#accountButton").click();
+  await page.locator("#syncNowButton").click();
+  await page.locator('[data-close-dialog="accountDialog"]').click();
+  await page.locator("#syncConflictBanner").waitFor({ state: "visible" });
+  assert.ok(
+    Math.abs((await page.evaluate(() => window.scrollY)) - syncScrollBefore) <= 2
+  );
+  await page.locator("#conflictMerge").click();
+  await page.locator("#syncConflictBanner").waitFor({ state: "hidden" });
+  await page.locator("#librarySearch").fill("conflictword");
+  await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
+  const mergedMeaning = await page.locator("#wordTableBody").textContent();
+  assert.match(mergedMeaning, /本机义/);
+  assert.match(mergedMeaning, /云端义/);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^conflictword$/i }) })
+    .locator('[data-action="delete"]')
+    .click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+  await page.locator("#librarySearch").fill("");
+  await page.locator("#accountButton").click();
+  await page.locator("#autoSyncToggle").check();
+  await page.locator('[data-close-dialog="accountDialog"]').click();
 
   // Memory mode reveals meaning only after self-recall and schedules the next review.
   await page.locator('[data-view="memorize"]').click();
@@ -809,6 +1079,20 @@ try {
     ),
     true
   );
+  const syncedGroups = [...cloudRecords.values()].find(
+    (record) =>
+      record.user_id === cloudUsers.get("owner@example.com").id &&
+      record.collection === "settings" &&
+      record.record_key === "libraryGroups"
+  );
+  assert.ok(syncedGroups.payload.some((group) => group.name === "复习组"));
+  const syncedEnvironment = [...cloudRecords.values()].find(
+    (record) =>
+      record.user_id === cloudUsers.get("owner@example.com").id &&
+      record.collection === "words" &&
+      record.record_key === "environment"
+  );
+  assert.equal(syncedEnvironment.payload.groupIds.length, 1);
   assert.equal(
     [...cloudRecords.values()].some(
       (record) =>
@@ -860,6 +1144,40 @@ try {
   );
   assert.equal(await secondPage.locator("#aiToggle").isChecked(), true);
   await secondPage.locator('[data-close-dialog="accountDialog"]').click();
+  assert.match(
+    await secondPage.locator("#libraryGroupFilter").textContent(),
+    /复习组/
+  );
+  await secondPage.locator("#manageGroupsButton").click();
+  await secondPage.locator("#newGroupName").fill("手机组");
+  await secondPage.locator("#createGroupForm button[type=submit]").click();
+  await secondPage.locator('[data-close-dialog="groupsDialog"]').click();
+  await secondPage.locator('[data-select-word="apple"]').check();
+  await secondPage.locator("#bulkGroupSelect").selectOption({ label: "手机组" });
+  await secondPage.locator("#bulkAddGroupButton").click();
+  await secondPage.locator("#libraryGroupFilter").selectOption({ label: "手机组 (1)" });
+  await secondPage.waitForFunction(
+    () => document.querySelectorAll("#wordTableBody tr").length === 1
+  );
+  await secondPage.locator('[data-view="study"]').click();
+  await secondPage.locator("#quizWordbook").selectOption("local");
+  const mobileGroupChoice = (name) =>
+    secondPage
+      .locator(`#quizGroupPicker .group-choice`)
+      .filter({ hasText: name })
+      .locator('input[type="checkbox"]');
+  await mobileGroupChoice("全部").uncheck();
+  await mobileGroupChoice("手机组").check();
+  await secondPage.waitForFunction(
+    () => document.querySelector("#quizPoolCount")?.textContent.includes("1")
+  );
+  await secondPage.locator("#startQuizButton").click();
+  await secondPage.locator("#quizCard").waitFor({ state: "visible" });
+  secondPage.once("dialog", (dialog) => dialog.accept());
+  await secondPage.locator("#endRoundButton").click();
+  await secondPage.locator("#quizEmptyState").waitFor({ state: "visible" });
+  await secondPage.locator('[data-view="library"]').click();
+  await secondPage.locator("#libraryGroupFilter").selectOption("all");
   await secondPage.locator('[data-library-filter="familiar"]').click();
   await secondPage.waitForFunction(
     () => document.querySelectorAll("#wordTableBody tr").length === 1
@@ -867,7 +1185,7 @@ try {
   assert.match(await secondPage.locator("#wordTableBody").textContent(), /environment/i);
   await secondPage.locator('[data-view="stats"]').click();
   await secondPage.waitForFunction(
-    () => document.querySelectorAll("#sessionList .session-item").length === 5
+    () => document.querySelectorAll("#sessionList .session-item").length === 6
   );
   assert.match(await secondPage.locator("#sessionList").textContent(), /记背单词/);
 
@@ -1038,13 +1356,16 @@ try {
   const jsonPath = await jsonDownload.path();
   const jsonText = await readFile(jsonPath, "utf8");
   assert.equal(jsonText.includes("browser-test-secret-key"), false);
-  assert.equal(JSON.parse(jsonText).words.length, 10);
+  const jsonPayload = JSON.parse(jsonText);
+  assert.equal(jsonPayload.words.length, 10);
+  assert.ok(jsonPayload.groups.some((group) => group.name === "复习组"));
 
   const csvDownloadPromise = page.waitForEvent("download");
   await page.locator("#exportCsvButton").click();
   const csvDownload = await csvDownloadPromise;
   const csvText = await readFile(await csvDownload.path(), "utf8");
   assert.match(csvText, /^\uFEFF?word,meanings,partOfSpeech/);
+  assert.match(csvText, /,groups/);
 
   const dialogHandler = async (dialog) => {
     if (dialog.type() === "prompt") await dialog.accept("删除全部");
@@ -1060,6 +1381,7 @@ try {
     document.querySelector("#importStatus")?.textContent.includes("导入完成")
   );
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
+  assert.match(await page.locator("#libraryGroupFilter").textContent(), /复习组/);
 
   await page.locator('[data-view="library"]').click();
   await page.waitForTimeout(150);
@@ -1070,6 +1392,12 @@ try {
   });
 
   // Mobile layout remains operable without a page-level horizontal overflow.
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.locator('[data-view="library"]').click();
+  const laptopOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
+  );
+  assert.ok(laptopOverflow <= 1, `Laptop horizontal overflow: ${laptopOverflow}px`);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.locator('[data-view="library"]').click();
   await page.waitForTimeout(150);

@@ -32,26 +32,36 @@
           </span>
         </a>
         <nav class="main-nav" aria-label="主导航">
-          <button class="nav-button is-active" type="button" data-view="library">录入词库</button>
-          <button class="nav-button" type="button" data-view="shared">共同词库</button>
-          <button class="nav-button" type="button" data-view="memorize">记背单词</button>
-          <button class="nav-button" type="button" data-view="study">随机抽背</button>
-          <button class="nav-button" type="button" data-view="stats">学习统计</button>
-          <button class="nav-button" type="button" data-view="data">数据备份</button>
+          <button class="nav-button is-active" type="button" data-view="library">录入</button>
+          <button class="nav-button" type="button" data-view="shared">词书</button>
+          <button class="nav-button" type="button" data-view="memorize">记背</button>
+          <button class="nav-button" type="button" data-view="study">抽背</button>
+          <button class="nav-button" type="button" data-view="stats">统计</button>
+          <button class="nav-button" type="button" data-view="data">备份</button>
         </nav>
         <div class="service-state" id="serviceState" role="status" aria-live="polite">
           <span class="state-dot"></span>
           <span id="serviceStateText">本地</span>
         </div>
+        <button class="theme-button" id="themeButton" type="button">风格</button>
         <button class="account-button" id="accountButton" type="button">登录</button>
       </div>
     </header>
 
     <main id="mainContent" class="page-shell">
+      <div class="theme-backdrop" id="themeBackdrop" aria-hidden="true">
+        <img id="themeBackdropImage" alt="" />
+      </div>
       <div class="fatal-banner" id="fatalBanner" hidden role="alert"></div>
       <div class="cloud-setup-banner" id="cloudSetupNotice" hidden>
         <strong>本地模式</strong>
         <span id="cloudSetupText">数据仅保存在本机</span>
+      </div>
+      <div class="sync-conflict-banner" id="syncConflictBanner" hidden role="status">
+        <span id="syncConflictText">发现同步冲突</span>
+        <button class="button button-small button-quiet" id="conflictKeepLocal" type="button">保留本机</button>
+        <button class="button button-small button-quiet" id="conflictUseCloud" type="button">使用云端</button>
+        <button class="button button-small button-secondary" id="conflictMerge" type="button">合并两边</button>
       </div>
 
       <section class="app-view is-active" id="view-library" aria-labelledby="libraryHeading">
@@ -128,6 +138,8 @@
                 spellcheck="false"
                 placeholder="apple 苹果；苹果公司&#10;environment 环境&#10;take off 起飞；脱下&#10;look forward to 期待；盼望"
               ></textarea>
+              <label class="field-label">加入分组</label>
+              <div class="group-picker" id="addGroupPicker"></div>
               <div class="ai-access-card">
                 <div class="ai-access-copy">
                   <strong>AI 释义</strong>
@@ -198,11 +210,40 @@
               <button class="filter-chip" type="button" data-library-filter="starred">★ 星标</button>
               <button class="filter-chip" type="button" data-library-filter="familiar">已熟悉</button>
             </div>
+            <div class="group-control-bar">
+              <label class="sr-only" for="libraryGroupFilter">筛选分组</label>
+              <select id="libraryGroupFilter">
+                <option value="all">全部分组</option>
+              </select>
+              <button class="button button-quiet button-small" id="manageGroupsButton" type="button">
+                管理分组
+              </button>
+              <button class="text-button" id="toggleGroupTags" type="button">隐藏分组</button>
+              <button class="text-button" id="clearLibraryFilters" type="button">清除筛选</button>
+            </div>
+
+            <div class="bulk-group-bar" id="bulkGroupBar" hidden>
+              <strong>已选 <span id="bulkSelectionCount">0</span> 个</strong>
+              <select id="bulkGroupSelect" aria-label="目标分组"></select>
+              <button class="button button-small button-secondary" id="bulkAddGroupButton" type="button">
+                加入
+              </button>
+              <button class="button button-small button-quiet" id="bulkRemoveGroupButton" type="button">
+                移出
+              </button>
+              <button class="button button-small button-quiet" id="bulkMoveGroupButton" type="button">
+                移动
+              </button>
+              <button class="text-button" id="bulkClearSelectionButton" type="button">取消选择</button>
+            </div>
 
             <div class="table-wrap">
               <table class="word-table">
                 <thead>
                   <tr>
+                    <th scope="col" class="select-column">
+                      <input id="selectAllWords" type="checkbox" aria-label="选择当前页全部单词" />
+                    </th>
                     <th scope="col">英文</th>
                     <th scope="col">中文释义 / 词性</th>
                     <th scope="col">来源</th>
@@ -444,6 +485,11 @@
             </select>
             <p class="pool-count" id="quizWordbookStatus">本地词库保存在当前账号。</p>
 
+            <div class="quiz-scope-section" id="quizScopeSection">
+              <span class="field-label">抽背范围</span>
+              <div class="group-picker" id="quizGroupPicker"></div>
+            </div>
+
             <label class="field-label" for="quizMode">抽背模式</label>
             <select id="quizMode">
               <option value="zh-en">中文释义 → 英文拼写</option>
@@ -547,6 +593,7 @@
 
             <div class="panel round-result" id="roundResult" hidden>
               <h2>本轮完成</h2>
+              <p class="result-scope" id="resultScope"></p>
               <div class="result-score">
                 <strong id="resultAccuracy">0%</strong>
                 <span>正确率</span>
@@ -662,7 +709,8 @@
           <button class="icon-button" type="button" data-close-dialog="editWordDialog" aria-label="关闭">×</button>
         </div>
         <input id="editWordKey" type="hidden" />
-        <div class="modal-word" id="editWordEnglish"></div>
+        <label class="field-label" for="editWordEnglish">英文</label>
+        <input id="editWordEnglish" type="text" maxlength="80" autocomplete="off" />
         <label class="field-label" for="editMeanings">中文释义</label>
         <textarea
           id="editMeanings"
@@ -672,11 +720,47 @@
         ></textarea>
         <label class="field-label" for="editPartOfSpeech">词性</label>
         <input id="editPartOfSpeech" type="text" maxlength="30" placeholder="例如：n. / v. / phr." />
+        <label class="field-label">所属分组</label>
+        <div class="group-picker" id="editGroupPicker"></div>
         <div class="modal-actions">
           <button class="button button-quiet" type="button" data-close-dialog="editWordDialog">取消</button>
           <button class="button button-primary" id="saveWordEditButton" type="submit">保存修改</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog class="modal" id="groupsDialog">
+      <div class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <h2>分组管理</h2>
+          </div>
+          <button class="icon-button" type="button" data-close-dialog="groupsDialog" aria-label="关闭">×</button>
+        </div>
+        <form class="inline-input group-create-form" id="createGroupForm">
+          <label class="sr-only" for="newGroupName">新分组名称</label>
+          <input id="newGroupName" type="text" maxlength="30" placeholder="新分组名称" required />
+          <button class="button button-primary" type="submit">创建</button>
+        </form>
+        <div class="group-manage-list" id="groupManageList"></div>
+      </div>
+    </dialog>
+
+    <dialog class="modal theme-dialog" id="themeDialog">
+      <div class="modal-card">
+        <div class="modal-heading">
+          <div>
+            <h2>今日风格</h2>
+          </div>
+          <button class="icon-button" type="button" data-close-dialog="themeDialog" aria-label="关闭">×</button>
+        </div>
+        <div class="theme-preview-grid" id="themePreviewGrid"></div>
+        <div class="theme-dialog-actions">
+          <button class="button button-primary" id="shuffleThemeButton" type="button">换一种风格</button>
+          <button class="button button-quiet" id="restoreThemeButton" type="button">恢复今日默认</button>
+        </div>
+        <p class="theme-attribution" id="themeAttribution"></p>
+      </div>
     </dialog>
 
     <dialog class="modal account-dialog" id="accountDialog">
@@ -732,6 +816,10 @@
               立即同步
             </button>
           </div>
+          <label class="sync-option">
+            <span>自动同步</span>
+            <input id="autoSyncToggle" type="checkbox" checked />
+          </label>
           <form id="changePasswordForm" class="account-form compact-account-form">
             <label class="field-label" for="newPassword">修改密码</label>
             <div class="inline-input">
