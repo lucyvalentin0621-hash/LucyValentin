@@ -3508,7 +3508,7 @@ select:focus {
     grid-row: 1;
     min-height: 36px;
     padding: 0 9px;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .account-button {
@@ -3516,7 +3516,7 @@ select:focus {
     grid-row: 1;
     min-height: 36px;
     padding: 0 10px;
-    font-size: 13px;
+    font-size: 14px;
   }
 
   .main-nav {
@@ -3542,7 +3542,7 @@ select:focus {
     min-height: 41px;
     padding: 4px 1px;
     color: var(--theme-muted);
-    font-size: 13px;
+    font-size: 14px;
     text-align: center;
     place-items: center;
   }

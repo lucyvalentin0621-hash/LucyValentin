@@ -985,6 +985,15 @@ try {
         assert.ok((await page.evaluate(() => window.__speechCancelCount)) >= 2);
       }
       if (type === "zh-en" && answered === 0) {
+        const promptBefore = await page.locator("#questionPrompt").innerText();
+        await page.locator("#quizBackHomeButton").click();
+        assert.equal(await page.locator("#view-home").isVisible(), true);
+        assert.equal(await page.locator("#resumeLearningButton").isVisible(), true);
+        await page.locator("#resumeLearningButton").click();
+        assert.equal(await page.locator("#view-quiz").isVisible(), true);
+        assert.equal(await page.locator("#questionPrompt").innerText(), promptBefore);
+      }
+      if (type === "zh-en" && answered === 0) {
         const before = await page.evaluate(() => window.__spoken.length);
         await page.locator("#playAudioButton").click();
         await page.locator("#replayAudioButton").click();
