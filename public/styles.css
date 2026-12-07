@@ -5269,6 +5269,10 @@ body[data-view="quiz"] .pwa-install-card {
   display: none;
 }
 
+body[data-view="home"] .pwa-install-card {
+  display: none;
+}
+
 .pwa-install-card strong,
 .pwa-install-card span {
   display: block;
