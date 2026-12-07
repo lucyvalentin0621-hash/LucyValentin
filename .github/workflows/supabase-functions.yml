@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          output=$(supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj 2>&1)
+          output=$(supabase functions deploy recognize --remote=saiyszpfqohwihdegioj --yes 2>&1)
           status=$?
           printf '%s\n' "$output"
           if [ "$status" -ne 0 ]; then

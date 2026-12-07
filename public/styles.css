@@ -7654,12 +7654,102 @@ body[data-theme-style="stars"] .account-button {
 
 body[data-view="home"] .main-nav,
 body[data-view="home"] .more-nav {
-  visibility: hidden;
-  pointer-events: none;
+  visibility: visible;
+  pointer-events: auto;
 }
 
-#view-home .daily-ritual {
-  display: none;
+.nav-icon {
+  font-size: 17px;
+  line-height: 1;
+}
+
+.home-checkin-card {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 18px;
+  padding: 15px 18px;
+  color: var(--theme-text);
+  background: color-mix(in srgb, var(--theme-card) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 13%, transparent);
+  border-radius: 18px;
+  box-shadow: 0 12px 32px rgba(18, 37, 43, 0.12);
+}
+
+.home-checkin-card div:not(.checkin-week) {
+  display: grid;
+  gap: 3px;
+}
+
+.home-checkin-card strong {
+  color: var(--theme-title);
+}
+
+.home-checkin-card span {
+  color: var(--theme-muted);
+  font-size: 14px;
+}
+
+.my-layout {
+  display: grid;
+  gap: 16px;
+}
+
+.my-account-card {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.my-account-card > div {
+  display: grid;
+  gap: 5px;
+}
+
+.my-account-card strong {
+  color: var(--theme-title);
+  font-size: 22px;
+}
+
+.my-account-card p {
+  margin: 0;
+  color: var(--theme-muted);
+}
+
+.my-entry-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.my-entry-card {
+  display: grid;
+  gap: 7px;
+  min-height: 116px;
+  padding: 18px;
+  color: var(--theme-text);
+  text-align: left;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--theme-card) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 13%, transparent);
+  border-radius: 18px;
+}
+
+.my-entry-card:hover,
+.my-entry-card:focus-visible {
+  border-color: var(--theme-accent);
+}
+
+.my-entry-card strong {
+  color: var(--theme-title);
+  font-size: 18px;
+}
+
+.my-entry-card span {
+  color: var(--theme-muted);
+  line-height: 1.55;
 }
 
 .classification-group-list {
@@ -7858,6 +7948,11 @@ body[data-view="home"] .more-nav {
   }
 
   .nav-button {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    align-items: center;
+    justify-content: center;
     min-width: 0;
     min-height: 48px;
     padding: 6px 4px;
@@ -7903,6 +7998,19 @@ body[data-view="home"] .more-nav {
 
   .page-shell {
     padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .home-checkin-card {
+    margin-bottom: 20px;
+  }
+
+  .my-account-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .my-entry-grid {
+    grid-template-columns: 1fr;
   }
 
   .quiz-toolbar {

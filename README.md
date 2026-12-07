@@ -189,7 +189,7 @@ GitHub Pages 没有 Node 后端，不能提供 `/api/health`。线上网页使�
 ```powershell
 supabase login
 supabase secrets set --project-ref saiyszpfqohwihdegioj --env-file supabase/.env.example
-supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj
+supabase functions deploy recognize --remote=saiyszpfqohwihdegioj --yes
 ```
 
 `APP_ALLOWED_ORIGINS` 只填写额外域名，多个域名用逗号分隔，不使用 `*`。AI 始终要求有效登录账号，不提供免登录调用。

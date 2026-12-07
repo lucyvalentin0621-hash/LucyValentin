@@ -44,9 +44,7 @@ try {
   if (process.env.VIEWPORT_SCREENSHOT_PATH) {
     await page.screenshot({ path: process.env.VIEWPORT_SCREENSHOT_PATH });
   }
-  await page.locator("#startLearningButton").click();
-  await page.locator("#moreNav summary").click();
-  await page.locator('#moreNav [data-view="shared"]').click();
+  await page.locator('.main-nav [data-view="shared"]').click();
   const books = await page.locator(".shared-book-tab").allTextContents();
   if (process.env.SCREENSHOT_PATH) {
     await page.screenshot({ path: process.env.SCREENSHOT_PATH, fullPage: true });
@@ -56,8 +54,8 @@ try {
     if (await direct.isVisible().catch(() => false)) {
       await direct.click();
     } else {
-      await page.locator("#moreNav summary").click();
-      await page.locator(`#moreNav [data-view="${process.env.SECOND_VIEW}"]`).click();
+      await page.locator('.main-nav [data-view="my"]').click();
+      await page.locator(`#my${process.env.SECOND_VIEW[0].toUpperCase()}${process.env.SECOND_VIEW.slice(1)}Button`).click();
     }
     await page.waitForTimeout(450);
     if (process.env.SECOND_SCREENSHOT_PATH) {
@@ -76,7 +74,12 @@ try {
   const navBox = await page.locator(".main-nav").boundingBox();
   let loginEnabled = true;
   if (process.env.SKIP_LOGIN !== "1") {
-    await accountButton.click();
+    if (await page.locator("#accountButton").isVisible()) {
+      await page.locator("#accountButton").click();
+    } else {
+      await page.locator("#profileNavButton").click();
+      await page.locator("#accountButton").click();
+    }
     loginEnabled = !(await page.locator("#loginButton").isDisabled());
   }
   const scripts = await page.evaluate(() =>

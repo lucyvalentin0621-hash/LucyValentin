@@ -178,6 +178,14 @@ const elements = {
   accountButton: $("#accountButton"),
   profileNavButton: $("#profileNavButton"),
   moreNav: $("#moreNav"),
+  myAccountName: $("#myAccountName"),
+  myCloudStatus: $("#myCloudStatus"),
+  myLibraryButton: $("#myLibraryButton"),
+  myGroupsButton: $("#myGroupsButton"),
+  myStatsButton: $("#myStatsButton"),
+  myDataButton: $("#myDataButton"),
+  myThemeButton: $("#myThemeButton"),
+  mySyncButton: $("#mySyncButton"),
   themeButton: $("#themeButton"),
   themeBackdropImage: $("#themeBackdropImage"),
   themeDialog: $("#themeDialog"),
@@ -294,6 +302,8 @@ const elements = {
   memoryExample: $("#memoryExample"),
   memoryExampleEn: $("#memoryExampleEn"),
   memoryExampleZh: $("#memoryExampleZh"),
+  memoryHint: $("#memoryHint"),
+  memoryDifference: $("#memoryDifference"),
   memoryRatingRow: $(".memory-rating-row"),
   memoryStarButton: $("#memoryStarButton"),
   memoryFamiliarButton: $("#memoryFamiliarButton"),
@@ -302,6 +312,8 @@ const elements = {
   memoryResultHard: $("#memoryResultHard"),
   memoryResultGood: $("#memoryResultGood"),
   memoryAgainButton: $("#memoryAgainButton"),
+  prevMemoryButton: $("#prevMemoryButton"),
+  nextMemoryButton: $("#nextMemoryButton"),
   endMemorizeButton: $("#endMemorizeButton"),
   voiceSelect: $("#voiceSelect"),
   voiceUsButton: $("#voiceUsButton"),
@@ -1121,6 +1133,7 @@ function renderServiceState() {
 
 function renderCloudState(cloud) {
   renderServiceState();
+  renderMy();
   const conflict = cloud.conflicts?.[0];
   elements.syncConflictBanner.hidden = !conflict;
   if (conflict) {
@@ -1133,7 +1146,7 @@ function renderCloudState(cloud) {
     elements.cloudSetupText.textContent =
       "数据仅保存在本机";
   }
-  elements.accountButton.textContent = "我的";
+  elements.accountButton.textContent = cloud.signedIn ? "管理账户" : "登录或注册";
   elements.accountButton.title = cloud.signedIn
     ? `已登录：${cloud.user?.email || "账户"}`
     : "登录或管理本机数据";
@@ -1172,6 +1185,28 @@ function renderCloudState(cloud) {
     elements.accountSyncDetail.textContent = "自动同步";
   }
   updateAIAccessUI();
+}
+
+function renderMy() {
+  const cloud = state.cloud.getState();
+  if (elements.myAccountName) {
+    elements.myAccountName.textContent = cloud.user?.email || "未登录";
+  }
+  if (elements.myCloudStatus) {
+    const labels = {
+      guest: "数据保存在本机",
+      syncing: "正在同步",
+      synced: "已同步",
+      error: "同步失败",
+      offline: "当前离线",
+      local: "已保存到本地",
+      unconfigured: "云同步未配置",
+    };
+    elements.myCloudStatus.textContent = labels[cloud.status] || "等待同步";
+  }
+  if (elements.mySyncButton) {
+    elements.mySyncButton.disabled = !cloud.signedIn || cloud.syncing;
+  }
 }
 
 function updateAIAccessUI() {
@@ -1348,7 +1383,7 @@ async function speakWordByKey(key, options) {
 }
 
 function switchView(view, { updateHash = true } = {}) {
-  const target = ["home", "library", "shared", "memorize", "study", "quiz", "stats", "data"].includes(view)
+  const target = ["home", "library", "shared", "memorize", "study", "quiz", "stats", "data", "my"].includes(view)
     ? view
     : "home";
   if (target === "quiz" && !state.round && !state.lastResult) {
@@ -1357,11 +1392,14 @@ function switchView(view, { updateHash = true } = {}) {
   }
   document.body.dataset.view = target;
   if (elements.moreNav) elements.moreNav.open = false;
+  const navTarget =
+    target === "quiz"
+      ? "study"
+      : ["library", "stats", "data"].includes(target)
+        ? "my"
+        : target;
   for (const button of $$(".nav-button")) {
-    button.classList.toggle(
-      "is-active",
-      button.dataset.view === target || (target === "quiz" && button.dataset.view === "study")
-    );
+    button.classList.toggle("is-active", button.dataset.view === navTarget);
   }
   for (const section of $$(".app-view")) {
     const active = section.id === `view-${target}`;
@@ -1387,6 +1425,7 @@ function switchView(view, { updateHash = true } = {}) {
     if (!loadedSharedWords(state.shared.bookId)) ensureSharedBook().catch(() => {});
   }
   if (target === "stats") renderStats();
+  if (target === "my") renderMy();
   if (target === "data") elements.importStatus.textContent = elements.importStatus.textContent || "";
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -3778,6 +3817,12 @@ function renderMemorize() {
   elements.memoryDerivatives.textContent = word.derivatives?.length
     ? word.derivatives.join("；")
     : "暂无";
+  elements.memoryHint.textContent = word.derivatives?.length
+    ? `记忆线索：先记 ${word.word}，再关联衍生词 ${word.derivatives.slice(0, 4).join("、")}。`
+    : "暂无可靠词根或联想记忆，建议结合例句和搭配记忆。";
+  elements.memoryDifference.textContent = word.synonyms?.length
+    ? `相近词辨析：${word.synonyms.slice(0, 4).join("、")}。请结合词性、搭配和例句区分。`
+    : "暂无相近词辨析。";
   const example = word.example;
   elements.memoryExample.hidden = !example?.en && !example?.zh;
   elements.memoryExampleEn.textContent = example?.en || "";
@@ -3822,6 +3867,7 @@ async function startMemorizeSession() {
       total: words.length,
       current: words[0],
       remaining: words.slice(1),
+      previous: [],
       results: [],
       revealed: false,
       startedAt: Date.now(),
@@ -3859,6 +3905,8 @@ async function rateMemorizeCard(rating) {
     rating,
     answeredAt: Date.now(),
   });
+  session.previous = Array.isArray(session.previous) ? session.previous : [];
+  session.previous.push(word);
   scheduleLearningProgressSave(session.source);
 
   const next = session.remaining.shift();
@@ -3870,6 +3918,35 @@ async function rateMemorizeCard(rating) {
     return;
   }
   await finishMemorizeSession();
+}
+
+async function previousMemoryCard() {
+  const session = state.memorizeSession;
+  if (!session?.current || !Array.isArray(session.previous) || !session.previous.length) {
+    toast("这已经是本组第一个词。");
+    return;
+  }
+  session.remaining.unshift(session.current);
+  session.current = session.previous.pop();
+  session.revealed = true;
+  await persistActiveMemorizeSession();
+  renderMemorize();
+}
+
+async function nextMemoryCard() {
+  const session = state.memorizeSession;
+  if (!session?.current) return;
+  const next = session.remaining.shift();
+  if (!next) {
+    toast("这已经是本组最后一个词。");
+    return;
+  }
+  session.previous = Array.isArray(session.previous) ? session.previous : [];
+  session.previous.push(session.current);
+  session.current = next;
+  session.revealed = false;
+  await persistActiveMemorizeSession();
+  renderMemorize();
 }
 
 async function finishMemorizeSession() {
@@ -3937,6 +4014,7 @@ async function restoreActiveMemorizeSession() {
     Array.isArray(saved.remaining) &&
     Array.isArray(saved.results)
   ) {
+    saved.previous = Array.isArray(saved.previous) ? saved.previous : [];
     state.memorizeSession = saved;
     renderMemorize();
   }
@@ -5182,15 +5260,27 @@ async function importFile(file) {
 function bindEvents() {
   for (const button of $$(".nav-button")) {
     if (button.dataset.view) {
-      button.addEventListener("click", () => switchView(button.dataset.view));
+      button.addEventListener("click", () => {
+        const view = button.dataset.view;
+        switchView(view);
+        if (view === "memorize" && !state.memorizeSession) {
+          startMemorizeSession();
+        }
+      });
     }
   }
-  for (const button of $$("#moreNav [data-view]")) {
-    button.addEventListener("click", () => switchView(button.dataset.view));
-  }
-  elements.profileNavButton.addEventListener("click", () => {
-    elements.accountButton.click();
+  elements.myLibraryButton.addEventListener("click", () => switchView("library"));
+  elements.myGroupsButton.addEventListener("click", () => {
+    renderGroupManager();
+    elements.groupsDialog.showModal();
   });
+  elements.myStatsButton.addEventListener("click", () => switchView("stats"));
+  elements.myDataButton.addEventListener("click", () => switchView("data"));
+  elements.myThemeButton.addEventListener("click", () => {
+    renderThemeDialog();
+    elements.themeDialog.showModal();
+  });
+  elements.mySyncButton.addEventListener("click", handleCloudSync);
   elements.startLearningButton.addEventListener("click", () => {
     if (state.round) {
       switchView("quiz");
@@ -5588,6 +5678,8 @@ function bindEvents() {
     if (word) speakWord(word.word);
   });
   elements.revealMeaningButton.addEventListener("click", revealMemoryMeaning);
+  elements.prevMemoryButton.addEventListener("click", previousMemoryCard);
+  elements.nextMemoryButton.addEventListener("click", nextMemoryCard);
   elements.memoryRatingRow.addEventListener("click", (event) => {
     const button = event.target.closest("[data-memory-rating]");
     if (!button) return;

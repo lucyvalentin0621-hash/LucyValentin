@@ -9,26 +9,28 @@ const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
 async function goToView(page, view) {
   if (view === "home" && (await page.locator("#view-home").isVisible())) return;
-  if (await page.locator("#view-home").isVisible()) {
-    await page.locator("#startLearningButton").click();
+  const myEntries = {
+    library: "#myLibraryButton",
+    stats: "#myStatsButton",
+    data: "#myDataButton",
+  };
+  if (myEntries[view]) {
+    if (!(await page.locator("#view-my").isVisible())) {
+      await page.locator('.main-nav [data-view="my"]').click();
+    }
+    await page.locator(myEntries[view]).click();
+    return;
   }
-  let button = page.locator(`.main-nav [data-view="${view}"]`);
-  if (!(await button.isVisible().catch(() => false))) {
-    await page.locator("#moreNav summary").click();
-    button = page.locator(`#moreNav [data-view="${view}"]`);
-  }
-  await button.click();
+  await page.locator(`.main-nav [data-view="${view}"]`).click();
 }
 
 async function openAccount(page) {
-  if (await page.locator("#view-home").isVisible()) {
-    await page.locator("#startLearningButton").click();
-  }
   const topButton = page.locator("#accountButton");
   if (await topButton.isVisible().catch(() => false)) {
     await topButton.click();
   } else {
     await page.locator("#profileNavButton").click();
+    await page.locator("#accountButton").click();
   }
 }
 const defaultPlaywright =
@@ -471,6 +473,14 @@ try {
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.equal(await page.locator("#view-library").isVisible(), false);
   assert.match(await page.locator("#startLearningButton").textContent(), /开始今天的学习/);
+  assert.deepEqual(
+    (await page.locator(".main-nav .nav-button").allTextContents()).map((text) =>
+      text.replace(/[^\u4e00-\u9fff]/g, "")
+    ),
+    ["首页", "记背", "学习", "词书", "我的"]
+  );
+  assert.equal(await page.locator("#checkInButton").isVisible(), true);
+  assert.equal(await page.locator("#chooseGroupButton").isVisible(), true);
   await goToView(page, "library");
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
@@ -513,7 +523,9 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#memorizeStatus")?.textContent.includes("我的本地词库 · 1")
   );
-  await page.locator("#startMemorizeButton").click();
+  if (!(await page.locator("#memoryCard").isVisible())) {
+    await page.locator("#startMemorizeButton").click();
+  }
   await page.locator("#memoryCard").waitFor({ state: "visible" });
   await page.locator("#revealMeaningButton").click();
   await page.locator("#memoryDetails").waitFor({ state: "visible" });
@@ -556,7 +568,6 @@ try {
   );
   await page.locator('[data-close-dialog="accountDialog"]').click();
   await goToView(page, "home");
-  await goToView(page, "stats");
   await page.locator("#checkInButton").click();
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
   assert.match(await page.locator("#checkinStreak").textContent(), /连续 1 天/);
@@ -850,6 +861,7 @@ try {
   await openAccount(page);
   await page.locator("#autoSyncToggle").uncheck();
   await page.locator('[data-close-dialog="accountDialog"]').click();
+  await goToView(page, "library");
   const conflictRow = page
     .locator("#wordTableBody tr")
     .filter({ has: page.locator(".word-primary", { hasText: /^conflictword$/i }) });
@@ -873,6 +885,7 @@ try {
   );
   await page.locator("#conflictMerge").click();
   await page.locator("#syncConflictBanner").waitFor({ state: "hidden" });
+  await goToView(page, "library");
   await page.locator("#librarySearch").fill("conflictword");
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
   const mergedMeaning = await page.locator("#wordTableBody").textContent();
@@ -904,7 +917,9 @@ try {
     ),
     0
   );
-  await page.locator("#startMemorizeButton").click();
+  if (!(await page.locator("#memoryCard").isVisible())) {
+    await page.locator("#startMemorizeButton").click();
+  }
   await page.locator("#memoryCard").waitFor({ state: "visible" });
   assert.equal(await page.locator("#memoryDetails").isVisible(), false);
   const memoryWord = await page.locator("#memoryWord").textContent();

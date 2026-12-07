@@ -32,26 +32,17 @@
           </span>
         </a>
         <nav class="main-nav" aria-label="主导航">
-          <button class="nav-button is-active" type="button" data-view="home">首页</button>
-          <button class="nav-button" type="button" data-view="study">学习</button>
-          <button class="nav-button" type="button" data-view="library">词库</button>
-          <button class="nav-button" type="button" data-view="stats">统计</button>
-          <button class="nav-button" id="profileNavButton" type="button">我的</button>
+          <button class="nav-button is-active" type="button" data-view="home"><span class="nav-icon" aria-hidden="true">⌂</span><span>首页</span></button>
+          <button class="nav-button" type="button" data-view="memorize"><span class="nav-icon" aria-hidden="true">◫</span><span>记背</span></button>
+          <button class="nav-button" type="button" data-view="study"><span class="nav-icon" aria-hidden="true">✓</span><span>学习</span></button>
+          <button class="nav-button" type="button" data-view="shared"><span class="nav-icon" aria-hidden="true">▤</span><span>词书</span></button>
+          <button class="nav-button" id="profileNavButton" type="button" data-view="my"><span class="nav-icon" aria-hidden="true">◉</span><span>我的</span></button>
         </nav>
-        <details class="more-nav" id="moreNav">
-          <summary>更多</summary>
-          <div class="more-nav-menu">
-            <button type="button" data-view="shared">共同词书</button>
-            <button type="button" data-view="memorize">记背模式</button>
-            <button type="button" data-view="data">备份与设置</button>
-          </div>
-        </details>
         <div class="service-state" id="serviceState" role="status" aria-live="polite">
           <span class="state-dot"></span>
           <span id="serviceStateText">本地</span>
         </div>
         <button class="theme-button" id="themeButton" type="button">照片</button>
-        <button class="account-button" id="accountButton" type="button">我的</button>
       </div>
     </header>
 
@@ -100,7 +91,7 @@
               <button class="button button-primary home-start" id="startLearningButton" type="button">
                 开始学习
               </button>
-              <button class="button button-secondary" id="chooseGroupButton" type="button" hidden>
+              <button class="button button-secondary" id="chooseGroupButton" type="button">
                 选择单词分组
               </button>
               <button class="button button-quiet" id="homeLibraryButton" type="button" hidden>
@@ -112,6 +103,14 @@
             </div>
           </div>
         </div>
+        <section class="home-checkin-card" aria-label="每日打卡">
+          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡" hidden></div>
+          <div>
+            <strong id="checkinStreak">连续 0 天</strong>
+            <span>每天完成一点，就能留下轨迹。</span>
+          </div>
+          <button class="button button-primary button-small" id="checkInButton" type="button">今日打卡</button>
+        </section>
       </section>
 
       <section class="app-view" id="view-library" aria-labelledby="libraryHeading" hidden>
@@ -438,6 +437,8 @@
                   <strong id="memoryExampleEn"></strong>
                   <span id="memoryExampleZh"></span>
                 </div>
+                <p class="memory-hint" id="memoryHint"></p>
+                <p class="memory-difference" id="memoryDifference"></p>
                 <div class="memory-rating-row" aria-label="记忆评分">
                   <button class="memory-rating is-again" type="button" data-memory-rating="0">
                     <strong>不认识</strong>
@@ -452,6 +453,8 @@
               </div>
 
               <div class="memory-toolbar">
+                <button class="text-button" id="prevMemoryButton" type="button">上一个</button>
+                <button class="text-button" id="nextMemoryButton" type="button">下一个</button>
                 <button class="text-button" id="endMemorizeButton" type="button">结束本轮</button>
               </div>
             </article>
@@ -688,16 +691,6 @@
           <h1 id="statsHeading">学习统计</h1>
         </div>
 
-        <section class="daily-ritual" aria-label="每日打卡">
-          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡"></div>
-          <div class="ritual-action">
-            <span id="checkinStreak">连续 0 天</span>
-            <button class="button button-primary button-small" id="checkInButton" type="button">
-              今日打卡
-            </button>
-          </div>
-        </section>
-
         <div class="stat-grid">
           <article class="stat-card accent">
             <span>词条总数</span>
@@ -740,6 +733,48 @@
             <div class="difficult-list" id="difficultList"></div>
             <div class="empty-inline" id="difficultEmpty">还没有错题记录。</div>
           </section>
+        </div>
+      </section>
+
+      <section class="app-view" id="view-my" aria-labelledby="myHeading" hidden>
+        <div class="section-intro">
+          <h1 id="myHeading">我的</h1>
+        </div>
+        <div class="my-layout">
+          <section class="panel my-account-card">
+            <div>
+              <span class="field-label">账户</span>
+              <strong id="myAccountName">未登录</strong>
+              <p id="myCloudStatus">数据保存在本机</p>
+            </div>
+            <button class="button button-primary" id="accountButton" type="button">登录或管理账户</button>
+          </section>
+          <div class="my-entry-grid">
+            <button class="my-entry-card" id="myLibraryButton" type="button">
+              <strong>我的词库</strong>
+              <span>搜索、编辑、删除和标记单词</span>
+            </button>
+            <button class="my-entry-card" id="myGroupsButton" type="button">
+              <strong>分组管理</strong>
+              <span>创建、重命名和安全删除分组</span>
+            </button>
+            <button class="my-entry-card" id="myStatsButton" type="button">
+              <strong>学习统计</strong>
+              <span>成绩、错题与近期学习记录</span>
+            </button>
+            <button class="my-entry-card" id="myDataButton" type="button">
+              <strong>数据与备份</strong>
+              <span>JSON、CSV 导入导出和云同步</span>
+            </button>
+            <button class="my-entry-card" id="myThemeButton" type="button">
+              <strong>照片与主题</strong>
+              <span>更换今日照片并查看素材来源</span>
+            </button>
+            <button class="my-entry-card" id="mySyncButton" type="button">
+              <strong>立即同步</strong>
+              <span>在后台同步当前账号的数据</span>
+            </button>
+          </div>
         </div>
       </section>
 
