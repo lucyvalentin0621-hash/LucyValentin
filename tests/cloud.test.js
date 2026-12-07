@@ -74,9 +74,9 @@ test("AI health check uses the public HTTPS function endpoint", async () => {
         status: "ok",
         aiConfigured: true,
         authRequired: false,
-        guestAiEnabled: true,
+        guestAiEnabled: false,
         batchSize: 8,
-        guestBatchSize: 3,
+        guestBatchSize: 0,
         maxInputChars: 80,
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
@@ -93,8 +93,8 @@ test("AI health check uses the public HTTPS function endpoint", async () => {
       "https://example.supabase.co/functions/v1/recognize"
     );
     assert.equal(requestedMethod, "GET");
-    assert.equal(health.guestAiEnabled, true);
-    assert.equal(health.guestBatchSize, 3);
+    assert.equal(health.guestAiEnabled, false);
+    assert.equal(health.guestBatchSize, 0);
   } finally {
     globalThis.fetch = originalFetch;
   }

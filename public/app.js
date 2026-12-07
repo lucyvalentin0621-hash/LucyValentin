@@ -1177,28 +1177,27 @@ function renderCloudState(cloud) {
 function updateAIAccessUI() {
   const cloud = state.cloud.getState();
   const endpointAvailable = state.aiConfigured === true;
-  const canToggle = endpointAvailable && !state.recognizing;
+  const canToggle = endpointAvailable && cloud.signedIn && !state.recognizing;
   elements.aiToggle.disabled = !canToggle;
   elements.aiToggle.checked = canToggle && state.settings.aiEnabled === true;
   if (!endpointAvailable) {
     elements.aiAccessHint.textContent = state.aiHealthError || "服务不可达";
-  } else if (!cloud.signedIn && state.aiHealth?.guestAiEnabled) {
-    elements.aiAccessHint.textContent = state.settings.aiEnabled
-      ? "免登录额度可用"
-      : "可直接开启";
-  } else if (state.settings.aiEnabled) {
-    elements.aiAccessHint.textContent = "已开启";
   } else if (!cloud.signedIn) {
     elements.aiAccessHint.textContent = "登录后可用";
+  } else if (state.settings.aiEnabled) {
+    elements.aiAccessHint.textContent = "已开启";
   } else {
     elements.aiAccessHint.textContent = "已关闭";
   }
   elements.recognizeButton.disabled =
     state.recognizing ||
     !endpointAvailable ||
+    !cloud.signedIn ||
     !state.settings.aiEnabled;
   elements.recognizeButton.title = !endpointAvailable
     ? state.aiHealthError || "AI 服务不可达"
+    : !cloud.signedIn
+      ? "请先登录指定账号"
     : !state.settings.aiEnabled
       ? "请先开启 AI"
       : "AI 识别英文";
@@ -1456,6 +1455,13 @@ function updateRecognitionPanel(run = state.recognition) {
 }
 
 async function requestRecognitionBatch(entries) {
+  if (!state.cloud.signedIn) {
+    throw new ApiError("请先登录指定账号，再使用 AI 辅助释义。", {
+      code: "AUTH_REQUIRED",
+      retryable: false,
+      status: 401,
+    });
+  }
   if (!state.settings.aiEnabled) {
     throw new ApiError("当前没有开启 AI 辅助释义。", {
       code: "AI_DISABLED",
@@ -1693,6 +1699,10 @@ function finishRecognitionInputs(run) {
 async function handleRecognizeSubmit(singleOnly = false) {
   if (state.recognizing) {
     toast("当前批次仍在识别，请等待完成。");
+    return;
+  }
+  if (!state.cloud.signedIn) {
+    toast("请先登录指定账号，再使用 AI 辅助释义。", "error", 5200);
     return;
   }
   if (!state.settings.aiEnabled) {
@@ -5366,6 +5376,11 @@ function bindEvents() {
   });
   elements.updateAppButton.addEventListener("click", applyAppUpdate);
   elements.aiToggle.addEventListener("change", async () => {
+    if (!state.cloud.signedIn) {
+      elements.aiToggle.checked = false;
+      toast("请先登录指定账号。", "error");
+      return;
+    }
     if (state.aiConfigured !== true) {
       elements.aiToggle.checked = false;
       toast(state.aiHealthError || "AI 服务当前不可用。", "error");
@@ -5376,9 +5391,7 @@ function bindEvents() {
     updateAIAccessUI();
     toast(
       state.settings.aiEnabled
-        ? state.cloud.signedIn
-          ? "已开启 AI 辅助；登录失效时会自动刷新令牌。"
-          : "已开启免登录 AI 辅助；本设备有独立每日额度。"
+        ? "已开启当前账号的 AI 辅助；登录失效时会自动刷新令牌。"
         : "已关闭 AI 辅助，本地录入和共同词库不受影响。"
     );
   });

@@ -1,12 +1,12 @@
 # AI 安全接入配置
 
-网页中的 AI 是可选项。默认关闭；本地用户和登录用户都可以自行开启或关闭。AI 密钥不会进入 HTML、浏览器 JavaScript、cloud-config.js 或导出备份，而是保存在 Supabase Edge Function 的服务端密钥中。
+网页中的 AI 是可选项且默认关闭。只有登录指定 Supabase 账号后才能开启；本地词库、共同词书、记背和抽背不要求登录。AI 密钥不会进入 HTML、浏览器 JavaScript、cloud-config.js 或导出备份，而是保存在 Supabase Edge Function 的服务端密钥中。
 
 安全边界：
 
 - 登录用户的令牌无效时会返回明确的登录失效状态，前端会先自动刷新令牌。
-- 未登录设备可通过 `ALLOW_GUEST_AI` 使用小额度，并由来源白名单、设备标识和每日词数限制保护。
-- Edge Function 在前端使用 `verify_jwt = false` 启动，以便返回公开健康检查和处理免登录额度；函数内部仍会严格验证携带的 JWT。
+- 未登录设备不能调用 AI；函数对 POST 请求强制要求有效 JWT。
+- Edge Function 在平台层使用 `verify_jwt = false`，只为开放无需登录的 GET 健康检查和 CORS 预检；AI POST 仍会在函数内部严格验证 JWT。
 - `AI_ALLOWED_EMAILS` 可进一步把 AI 权限限制到明确邮箱。
 - 每个用户按天记录使用额度，默认每天最多 30 次函数请求。
 - 服务端密钥不会返回给浏览器，页面日志也不记录密钥。
@@ -39,7 +39,7 @@ recognize
 5. 使用任意模板创建。
 6. 删除模板代码，把 `supabase/functions/recognize/index.ts` 的全部内容粘贴进去。
 7. 点击 `Deploy function`。
-8. 关闭平台级 `Verify JWT`。这样公开健康检查和免登录额度才能工作，函数内部仍会验证登录用户携带的 JWT。
+8. 关闭平台级 `Verify JWT`。这样公开健康检查和 CORS 预检才能工作；AI POST 仍在函数内部验证登录用户携带的 JWT。
 
 部署后的地址应为：
 
@@ -76,13 +76,6 @@ APP_ALLOWED_ORIGINS=https://lucyvalentin0621-hash.github.io
 ```
 
 GitHub Pages 和旧的 Netlify 地址已经内置。如果以后绑定自己的域名，再把这个变量改为新的 HTTPS 域名；不要使用 `*`。
-
-```text
-ALLOW_GUEST_AI=true
-GUEST_AI_DAILY_WORD_LIMIT=40
-```
-
-不需要免登录额度时把 `ALLOW_GUEST_AI` 改为 `false`。
 
 ### 每日额度
 

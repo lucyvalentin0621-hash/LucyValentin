@@ -75,7 +75,7 @@
 
 不登录也能使用本地词库、共享词书、记背与间隔复习、全部抽背模式、听音、错题、统计、打卡、离线安装和 JSON/CSV 导入导出。学习进度保存在当前浏览器的 IndexedDB。
 
-不登录时无法跨设备同步，也无法从云端恢复。多人共用同一浏览器时会看到同一份本地数据。免登录设备可以使用受来源校验和每日词数限制保护的 AI 释义额度；登录后使用账号额度，令牌临近过期时会自动刷新。需要电脑手机自动同步时再登录指定账号。
+不登录时无法跨设备同步、无法从云端恢复，也不能使用 AI 释义。多人共用同一浏览器时会看到同一份本地数据。登录指定账号后可使用 AI，令牌临近过期时会自动刷新；电脑手机同步也要求登录。
 
 ## 项目结构
 
@@ -192,7 +192,7 @@ supabase secrets set --project-ref saiyszpfqohwihdegioj --env-file supabase/.env
 supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj
 ```
 
-`APP_ALLOWED_ORIGINS` 只填写额外域名，多个域名用逗号分隔，不使用 `*`。`ALLOW_GUEST_AI=true` 时，未登录设备每台每天默认最多识别 40 个词；设为 `false` 可恢复为必须登录。
+`APP_ALLOWED_ORIGINS` 只填写额外域名，多个域名用逗号分隔，不使用 `*`。AI 始终要求有效登录账号，不提供免登录调用。
 
 如果仓库 Actions Secrets 中存在 `SUPABASE_ACCESS_TOKEN`，`.github/workflows/supabase-functions.yml` 会在函数源码变更后自动部署；未配置该 Secret 时会明确跳过，不影响 GitHub Pages 构建。
 

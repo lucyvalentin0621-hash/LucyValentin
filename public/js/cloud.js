@@ -403,6 +403,13 @@ export class CloudService {
   }
 
   async recognizeWords(words) {
+    if (!this.signedIn) {
+      const error = new Error("请先登录指定账号，再使用 AI 辅助释义。");
+      error.code = "AUTH_REQUIRED";
+      error.status = 401;
+      error.retryable = false;
+      throw error;
+    }
     const requestOptions = {
       method: "POST",
       headers: {
@@ -413,19 +420,7 @@ export class CloudService {
       body: JSON.stringify({ items: words }),
       timeoutMs: AI_TIMEOUT_MS,
     };
-    const response = this.signedIn
-      ? await this.authRest("/functions/v1/recognize", requestOptions)
-      : await this.request(
-          `${this.config.supabaseUrl}/functions/v1/recognize`,
-          {
-            ...requestOptions,
-            headers: {
-              ...this.authHeaders(),
-              ...requestOptions.headers,
-            },
-          },
-          AI_TIMEOUT_MS
-        );
+    const response = await this.authRest("/functions/v1/recognize", requestOptions);
     const data = safeJson(await response.text());
     if (!response.ok) {
       throw aiResponseError(data, response.status);

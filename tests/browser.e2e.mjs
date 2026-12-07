@@ -273,10 +273,10 @@ const cloudServer = http.createServer(async (req, res) => {
       res.end(JSON.stringify({
         status: "ok",
         aiConfigured: true,
-        authRequired: false,
-        guestAiEnabled: true,
+        authRequired: true,
+        guestAiEnabled: false,
         batchSize: 8,
-        guestBatchSize: 3,
+        guestBatchSize: 0,
         maxInputChars: 80,
       }));
       return;
@@ -497,28 +497,9 @@ try {
   assert.equal(aiCalls, aiCallsBeforeLocalImport);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
 
-  // Local-only devices can use the guarded guest AI quota without login.
-  await page.waitForFunction(() => document.querySelector("#aiToggle")?.disabled === false);
-  await page.locator(".switch-control").click();
-  await page.waitForFunction(() =>
-    document.querySelector("#aiToggle")?.checked === true &&
-    document.querySelector("#aiAccessHint")?.textContent.includes("免登录")
-  );
-  await page.waitForFunction(() => document.querySelector("#recognizeButton")?.disabled === false);
-  await page.locator("#bulkWords").fill("environment");
-  await page.locator("#recognizeButton").click();
-  await page.waitForFunction(() =>
-    document.querySelector("#wordTableBody")?.textContent.includes("environment")
-  );
-  assert.ok((aiCallsByWord.get("environment") || 0) >= 1);
-  await page.locator(".switch-control").click();
-  page.once("dialog", (dialog) => dialog.accept());
-  const guestAiRow = page
-    .locator("#wordTableBody tr")
-    .filter({ has: page.locator(".word-primary", { hasText: /^environment$/i }) });
-  await guestAiRow.locator('[data-action="delete"]').click();
-  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "1");
-  await page.locator("#bulkWords").fill("");
+  assert.equal(await page.locator("#aiToggle").isDisabled(), true);
+  assert.equal(await page.locator("#recognizeButton").isDisabled(), true);
+  assert.match(await page.locator("#aiAccessHint").textContent(), /登录后可用/);
 
   if (process.env.CAPTURE_MEMORY) {
     await page.screenshot({
