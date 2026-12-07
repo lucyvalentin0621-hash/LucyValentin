@@ -39,4 +39,14 @@ jobs:
 
       - name: Deploy recognize function
         if: steps.credential.outputs.available == 'true'
-        run: supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj
+        shell: bash
+        run: |
+          set +e
+          output=$(supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj 2>&1)
+          status=$?
+          printf '%s\n' "$output"
+          if [ "$status" -ne 0 ]; then
+            message=$(printf '%s\n' "$output" | tail -n 8 | tr '\n' ' ')
+            echo "::error file=.github/workflows/supabase-functions.yml,title=Supabase deploy failed::$message"
+            exit "$status"
+          fi
