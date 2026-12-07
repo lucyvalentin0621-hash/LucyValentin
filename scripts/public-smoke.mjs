@@ -89,6 +89,21 @@ try {
       textLength: script.textContent?.length || 0,
     }))
   );
+  const anonymousAi = await page.evaluate(async () => {
+    const config = globalThis.VOCAB_CLOUD_CONFIG;
+    const response = await fetch(`${config.supabaseUrl}/functions/v1/recognize`, {
+      method: "POST",
+      headers: {
+        apikey: config.supabaseAnonKey,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ items: ["apple"] }),
+    });
+    return {
+      status: response.status,
+      data: await response.json().catch(() => null),
+    };
+  });
   const result = {
     url,
     title: await page.title(),
@@ -97,6 +112,7 @@ try {
     accountBox,
     navBox,
     loginEnabled,
+    anonymousAi,
     scripts,
     consoleErrors: errors,
     mobileOverflow: await page.evaluate(
@@ -104,7 +120,13 @@ try {
     ),
   };
   console.log(JSON.stringify(result, null, 2));
-  if (errors.length || !loginEnabled || books.length !== 5 || !aiDisabledBeforeLogin) {
+  if (
+    errors.length ||
+    !loginEnabled ||
+    books.length !== 5 ||
+    !aiDisabledBeforeLogin ||
+    anonymousAi.status !== 401
+  ) {
     process.exitCode = 1;
   }
 } finally {
