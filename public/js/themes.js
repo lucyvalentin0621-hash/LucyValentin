@@ -291,19 +291,19 @@ const PHOTO_PALETTES = {
 
 const PHOTO_THEME_DATA = [
   ["lake-moraine-01", "莫兰山湖", "nature", "soft-morning", "James Wheeler", "417074", "班夫国家公园", "nature", "50% 50%", "54% 48%"],
-  ["morning-market-02", "雅典晨市", "street-life", "warm-documentary", "Alec Doualetas", "32444393", "雅典", "warm", "50% 45%", "54% 42%"],
+  ["morning-market-02", "伊斯坦布尔烤玉米", "street-life", "warm-documentary", "Nazlı Isguven", "31921460", "伊斯坦布尔", "warm", "50% 50%", "52% 48%"],
   ["old-town-03", "伊斯坦布尔旧巷", "city-street", "story-film", "zeynep aldan", "20053542", "伊斯坦布尔", "warm", "50% 48%", "56% 42%"],
   ["waterfall-04", "冰岛瀑影", "nature", "moody-film", "Pixabay", "210186", "冰岛", "nature", "50% 46%", "58% 45%"],
-  ["market-vegetables-05", "加德满都菜摊", "market", "humanist", "Elif KOCAMAN", "14482961", "加德满都", "warm", "54% 50%", "58% 46%"],
+  ["market-vegetables-05", "威尼斯咖啡街角", "daily-life", "travel-film", "Vladimir Srajber", "29487648", "威尼斯", "warm", "50% 50%", "52% 48%"],
   ["cafe-outdoor-06", "绿荫咖啡", "daily-life", "soft-natural", "Yunus Kılıç", "30858979", "街角咖啡馆", "nature", "50% 50%", "52% 48%"],
   ["dubai-fog-07", "雾中天际线", "cityscape", "cool-city", "Aleksandar Pasaric", "325185", "迪拜", "cool", "50% 46%", "54% 43%"],
   ["old-town-08", "旧城静巷", "city-street", "analog-film", "Erkam Hayta", "6459923", "历史街区", "cool", "50% 48%", "56% 45%"],
-  ["market-food-09", "达卡街头小吃", "street-life", "humanist", "Lokman Hossain", "36379351", "达卡", "warm", "52% 46%", "54% 43%"],
+  ["market-food-09", "街边煎饼", "street-life", "humanist", "Matheus Bertelli", "25078478", "露天市场", "warm", "50% 48%", "52% 44%"],
   ["mountain-stars-10", "星河山野", "nature", "night-film", "Pixabay", "355465", "群山", "night", "50% 45%", "52% 42%"],
   ["night-neon-11", "霓虹雨夜", "night-city", "neon-noir", "Allen Boguslavsky", "30315838", "纽约", "night", "50% 48%", "55% 45%"],
   ["old-town-12", "维罗纳巷口", "city-street", "travel-film", "Philip Ackermann", "1666025", "维罗纳", "warm", "50% 46%", "55% 43%"],
   ["lake-panorama-13", "林湖长卷", "nature", "sunset-film", "Pixabay", "358482", "林间湖泊", "warm", "50% 50%", "52% 48%"],
-  ["rain-street-14", "雨夜人潮", "night-city", "rain-cinema", "Zeeshaan Shabbir", "6450736", "城市街头", "night", "50% 48%", "54% 45%"],
+  ["rain-street-14", "雨伞街景", "night-city", "rain-cinema", "Zeeshaan Shabbir", "14701909", "城市雨街", "night", "50% 48%", "54% 45%"],
   ["green-railway-15", "绿意铁路", "travel", "quiet-nature", "Snapwire", "34950", "林间铁路", "nature", "50% 50%", "53% 48%"],
   ["old-town-16", "巴库旧城", "city-street", "warm-documentary", "Orkhan Sweden", "37505438", "巴库", "warm", "50% 45%", "55% 42%"],
   ["night-pizzeria-17", "雨夜披萨店", "night-city", "neon-noir", "Giuseppe Macri", "30129374", "街边小店", "night", "50% 50%", "54% 48%"],
@@ -314,12 +314,12 @@ const PHOTO_THEME_DATA = [
   ["shop-flower-22", "花店门前", "daily-life", "magazine", "Nanling Liu", "31979031", "街边花店", "nature", "50% 46%", "53% 43%"],
   ["market-aerial-23", "西贡市集", "market", "documentary", "Serg Alesenko", "14336999", "胡志明市", "warm", "50% 52%", "50% 50%"],
   ["night-rain-24", "雨中人影", "night-city", "neon-noir", "Burak Argun", "19765661", "雨后街道", "night", "50% 46%", "54% 43%"],
-  ["cafe-street-25", "街角咖啡", "daily-life", "warm-documentary", "Nati", "16776926", "街边咖啡馆", "warm", "50% 50%", "52% 48%"],
+  ["cafe-street-25", "绿意咖啡入口", "daily-life", "magazine", "yu xin", "33386968", "街边咖啡馆", "nature", "50% 48%", "52% 45%"],
   ["railway-street-26", "河内铁路街", "travel", "documentary", "gokudo man'yūki", "11495691", "河内", "warm", "50% 46%", "54% 44%"],
   ["station-bw-27", "波尔图车站", "transport", "black-white", "Uiliam Nörnberg", "26977312", "波尔图", "mono", "50% 48%", "54% 45%"],
   ["station-people-28", "雅加达站台", "transport", "humanist", "Annas Zakaria", "10151451", "雅加达", "cool", "50% 46%", "54% 43%"],
   ["subway-bw-29", "伦敦地铁", "transport", "black-white", "Kei Scampa", "2913522", "伦敦", "mono", "50% 48%", "54% 45%"],
-  ["station-street-30", "卡姆登街头", "street-life", "travel-film", "Kai Pilger", "2887920", "伦敦", "cool", "50% 46%", "54% 43%"],
+  ["station-street-30", "老城单车", "street-life", "travel-film", "Yalçın U", "34476104", "石板街", "warm", "50% 50%", "52% 48%"],
 ];
 
 const PHOTO_THEME_DEFINITIONS = PHOTO_THEME_DATA.map(

@@ -61,3 +61,103 @@ test("word conflict merge keeps both meanings and group memberships", () => {
   assert.equal(merged.correctCount, 5);
   assert.equal(merged.wrongCount, 2);
 });
+
+test("AI health check uses the public HTTPS function endpoint", async () => {
+  const originalFetch = globalThis.fetch;
+  let requestedUrl = "";
+  let requestedMethod = "";
+  globalThis.fetch = async (url, options = {}) => {
+    requestedUrl = String(url);
+    requestedMethod = options.method || "GET";
+    return new Response(
+      JSON.stringify({
+        status: "ok",
+        aiConfigured: true,
+        authRequired: false,
+        guestAiEnabled: true,
+        batchSize: 8,
+        guestBatchSize: 3,
+        maxInputChars: 80,
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  try {
+    const cloud = new CloudService({
+      supabaseUrl: "https://example.supabase.co",
+      supabaseAnonKey: "sb_publishable_example",
+    });
+    const health = await cloud.healthCheck();
+    assert.equal(
+      requestedUrl,
+      "https://example.supabase.co/functions/v1/recognize"
+    );
+    assert.equal(requestedMethod, "GET");
+    assert.equal(health.guestAiEnabled, true);
+    assert.equal(health.guestBatchSize, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("expired AI sessions refresh the login token before retrying", async () => {
+  const originalFetch = globalThis.fetch;
+  const originalLocalStorage = globalThis.localStorage;
+  const storage = new Map();
+  const requests = [];
+  globalThis.localStorage = {
+    getItem: (key) => storage.get(key) ?? null,
+    setItem: (key, value) => storage.set(key, String(value)),
+    removeItem: (key) => storage.delete(key),
+  };
+  globalThis.fetch = async (url, options = {}) => {
+    requests.push({
+      url: String(url),
+      authorization: options.headers?.Authorization || options.headers?.authorization || "",
+    });
+    if (String(url).includes("grant_type=refresh_token")) {
+      return new Response(
+        JSON.stringify({
+          access_token: "refreshed-token",
+          refresh_token: "refresh-token",
+          expires_in: 3600,
+          user: { id: "user-1", email: "owner@example.com" },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        items: [
+          {
+            word: "apple",
+            meanings: ["苹果"],
+            partOfSpeech: "n.",
+            recognized: true,
+          },
+        ],
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } }
+    );
+  };
+  try {
+    const cloud = new CloudService({
+      supabaseUrl: "https://example.supabase.co",
+      supabaseAnonKey: "sb_publishable_example",
+    });
+    cloud.user = { id: "user-1", email: "owner@example.com" };
+    cloud.session = {
+      access_token: "expired-token",
+      refresh_token: "refresh-token",
+      expires_at: 0,
+      user: cloud.user,
+    };
+    const result = await cloud.recognizeWords(["apple"]);
+    assert.equal(result.items[0].meanings[0], "苹果");
+    assert.match(requests[0].url, /grant_type=refresh_token/);
+    assert.equal(requests[1].authorization, "Bearer refreshed-token");
+  } finally {
+    globalThis.fetch = originalFetch;
+    globalThis.localStorage = originalLocalStorage;
+  }
+});

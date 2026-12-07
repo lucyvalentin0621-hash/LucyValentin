@@ -172,6 +172,15 @@ export function secureRandom() {
 }
 
 export function chooseQuestionType(mode, randomFn = secureRandom) {
+  if (mode === "choice") {
+    const types = [
+      "choice-en-zh",
+      "choice-zh-en",
+      "choice-audio-zh",
+      "choice-audio-spelling",
+    ];
+    return types[Math.floor(randomFn() * types.length)] || "choice-en-zh";
+  }
   if (mode !== "mixed") return mode;
   const types = ["zh-en", "audio", "en-zh"];
   return types[Math.floor(randomFn() * types.length)] || "zh-en";
@@ -383,6 +392,100 @@ export function judgeAnswer({ type, word, meanings, answer }) {
   return false;
 }
 
+function choiceLabel(word, type) {
+  return type === "choice-en-zh" || type === "choice-audio-zh"
+    ? formatMeanings(word.meanings)
+    : String(word.word || "").trim();
+}
+
+export function buildChoiceOptions(
+  target,
+  type,
+  {
+    primaryCandidates = [],
+    fallbackCandidates = [],
+    randomFn = secureRandom,
+  } = {}
+) {
+  if (!target || !type.startsWith("choice-")) return [];
+  const chineseOptions = type === "choice-en-zh" || type === "choice-audio-zh";
+  const targetKey = target.key || toWordKey(target.word);
+  const correctLabel = choiceLabel(target, type);
+  const seenLabels = new Set(
+    chineseOptions ? chineseMeaningVariants(correctLabel) : [normalizeEnglishAnswer(correctLabel)]
+  );
+  const targetSynonyms = new Set(
+    (target.synonyms || []).map((item) => normalizeEnglishAnswer(item))
+  );
+  const ranked = [];
+
+  const isEquivalentToCorrect = (word) => {
+    if (!chineseOptions) return false;
+    const label = choiceLabel(word, type);
+    return judgeChineseMeaning(target.meanings, label).correct;
+  };
+
+  const addCandidates = (candidates, tier) => {
+    for (const word of candidates || []) {
+      if (!word || (word.key || toWordKey(word.word)) === targetKey) continue;
+      const label = choiceLabel(word, type);
+      if (!label || isEquivalentToCorrect(word)) continue;
+      const labelKeys = chineseOptions
+        ? chineseMeaningVariants(label)
+        : [normalizeEnglishAnswer(label)];
+      if (labelKeys.some((key) => seenLabels.has(key))) continue;
+      const candidateSynonyms = new Set(
+        (word.synonyms || []).map((item) => normalizeEnglishAnswer(item))
+      );
+      const synonymOverlap = [...candidateSynonyms].filter((item) =>
+        targetSynonyms.has(item)
+      ).length;
+      const samePart = word.partOfSpeech && word.partOfSpeech === target.partOfSpeech;
+      const sameTopic = word.topic && word.topic === target.topic;
+      const lengthDistance = Math.abs(
+        String(word.word || "").length - String(target.word || "").length
+      );
+      ranked.push({
+        word,
+        label,
+        labelKeys,
+        tier,
+        score:
+          tier * 100 +
+          synonymOverlap * 8 +
+          (samePart ? 4 : 0) +
+          (sameTopic ? 3 : 0) -
+          Math.min(3, lengthDistance) +
+          randomFn(),
+      });
+      labelKeys.forEach((key) => seenLabels.add(key));
+    }
+  };
+
+  addCandidates(primaryCandidates, 0);
+  addCandidates(fallbackCandidates, 1);
+  const distractors = ranked
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3);
+  const options = [
+    {
+      key: targetKey,
+      label: correctLabel,
+      correct: true,
+    },
+    ...distractors.map((item) => ({
+      key: item.word.key || toWordKey(item.word.word),
+      label: item.label,
+      correct: false,
+    })),
+  ];
+  for (let index = options.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(randomFn() * (index + 1));
+    [options[index], options[swapIndex]] = [options[swapIndex], options[index]];
+  }
+  return options;
+}
+
 export function eligibleQuizWords(words) {
   return words.filter(
     (word) =>
@@ -396,13 +499,54 @@ export function eligibleQuizWords(words) {
 
 export function buildRoundQueue(
   words,
-  { mode = "mixed", count = 10, poolKeys = null, randomFn = secureRandom } = {}
+  {
+    mode = "mixed",
+    count = 10,
+    poolKeys = null,
+    prioritizeDue = false,
+    now = Date.now(),
+    randomFn = secureRandom,
+  } = {}
 ) {
   const allowedPool = poolKeys ? new Set(poolKeys) : null;
   const pool = eligibleQuizWords(words).filter(
     (word) => !allowedPool || allowedPool.has(word.key)
   );
-  const shuffled = shuffle(pool, randomFn);
+  let shuffled;
+  if (prioritizeDue) {
+    const due = [];
+    const fresh = [];
+    const future = [];
+    for (const word of pool) {
+      if (Number.isFinite(Number(word.nextReviewAt)) && Number(word.nextReviewAt) <= now) {
+        due.push(word);
+      } else if (!Number.isFinite(Number(word.nextReviewAt))) {
+        fresh.push(word);
+      } else {
+        future.push(word);
+      }
+    }
+    const weightedDue = due
+      .map((word) => {
+        const weight =
+          1 +
+          Math.min(5, Number(word.wrongStreak || 0)) * 3 +
+          Math.min(10, Number(word.wrongCount || 0));
+        return {
+          word,
+          order: Math.max(Number.MIN_VALUE, randomFn()) ** (1 / weight),
+        };
+      })
+      .sort((a, b) => b.order - a.order)
+      .map((item) => item.word);
+    shuffled = [
+      ...weightedDue,
+      ...shuffle(fresh, randomFn),
+      ...shuffle(future, randomFn),
+    ];
+  } else {
+    shuffled = shuffle(pool, randomFn);
+  }
   const limit = count === "all" ? shuffled.length : Math.min(Number(count) || 10, shuffled.length);
   const selected = shuffled.slice(0, limit);
   return {
@@ -463,6 +607,31 @@ export function nextLearningProgress(previous, rating, now = Date.now()) {
     lapses: Math.max(0, Number(previous?.lapses || 0)) + (value === 0 ? 1 : 0),
     lastRating: value,
     mastered: stage >= 5,
+  };
+}
+
+export function nextQuizReview(previous, isCorrect, now = Date.now()) {
+  const correctStreak = isCorrect ? Number(previous?.correctStreak || 0) + 1 : 0;
+  const wrongStreak = isCorrect ? 0 : Number(previous?.wrongStreak || 0) + 1;
+  const intervalDays = isCorrect
+    ? correctStreak >= 4
+      ? 30
+      : correctStreak >= 3
+        ? 15
+        : correctStreak >= 2
+          ? 7
+          : 1
+    : wrongStreak >= 3
+      ? 0
+      : wrongStreak >= 2
+        ? 1
+        : 2;
+  return {
+    correctStreak,
+    wrongStreak,
+    intervalDays,
+    nextReviewAt:
+      intervalDays === 0 ? now : now + intervalDays * 86_400_000,
   };
 }
 

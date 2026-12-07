@@ -75,7 +75,7 @@
 
 不登录也能使用本地词库、共享词书、记背与间隔复习、全部抽背模式、听音、错题、统计、打卡、离线安装和 JSON/CSV 导入导出。学习进度保存在当前浏览器的 IndexedDB。
 
-不登录时无法跨设备同步、无法从云端恢复，也无法使用需要用户鉴权的 AI 释义。多人共用同一浏览器时会看到同一份本地数据。若只在固定设备使用并定期导出 JSON 备份，可以不登录；需要电脑手机自动同步时再登录指定账号。
+不登录时无法跨设备同步，也无法从云端恢复。多人共用同一浏览器时会看到同一份本地数据。免登录设备可以使用受来源校验和每日词数限制保护的 AI 释义额度；登录后使用账号额度，令牌临近过期时会自动刷新。需要电脑手机自动同步时再登录指定账号。
 
 ## 项目结构
 
@@ -97,6 +97,7 @@ english-vocab-trainer/
 │  ├─ manifest.webmanifest   # PWA 安装信息
 │  ├─ sw.js                  # 离线缓存与版本更新
 │  ├─ offline.html           # 首次缓存失败时的离线提示
+│  ├─ js/cloud.js            # 登录刷新、AI 健康检查和云端同步
 │  └─ js/
 │     ├─ core.js             # 输入、判分、乱序等纯函数
 │     ├─ db.js               # IndexedDB
@@ -105,6 +106,7 @@ english-vocab-trainer/
 ├─ public/assets/themes/     # 桌面与手机主题素材
 ├─ tests/                    # 单元、集成和 Edge 端到端测试
 ├─ server.js                 # 普通 Node.js 服务
+├─ supabase/functions/recognize/ # GitHub Pages 使用的 HTTPS AI/健康检查接口
 ├─ vercel.json               # Vercel 配置
 ├─ .env.example              # 不含真实密钥的环境变量示例
 └─ package.json
@@ -177,6 +179,22 @@ node server.js
 | `AI_MODEL` | 支持 Chat Completions 的模型名 | `gpt-4.1-mini` |
 
 服务端默认向 `AI_BASE_URL/chat/completions` 发送请求。如果 `AI_BASE_URL` 已经以 `/chat/completions` 结尾，则直接使用该完整地址。
+
+GitHub Pages 没有 Node 后端，不能提供 `/api/health`。线上网页使用：
+
+`https://saiyszpfqohwihdegioj.supabase.co/functions/v1/recognize`
+
+该地址的 `GET` 请求是真实健康检查，`POST` 请求执行 AI 识别。密钥只存在于 Supabase Edge Function Secrets。部署命令：
+
+```powershell
+supabase login
+supabase secrets set --project-ref saiyszpfqohwihdegioj --env-file supabase/.env.example
+supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj
+```
+
+`APP_ALLOWED_ORIGINS` 只填写额外域名，多个域名用逗号分隔，不使用 `*`。`ALLOW_GUEST_AI=true` 时，未登录设备每台每天默认最多识别 40 个词；设为 `false` 可恢复为必须登录。
+
+如果仓库 Actions Secrets 中存在 `SUPABASE_ACCESS_TOKEN`，`.github/workflows/supabase-functions.yml` 会在函数源码变更后自动部署；未配置该 Secret 时会明确跳过，不影响 GitHub Pages 构建。
 
 可选变量：
 
@@ -293,7 +311,7 @@ node --test
 本次交付执行结果：
 
 ```text
-33 tests passed, 0 failed
+38 tests passed, 0 failed
 ```
 
 覆盖中英词对解析、本地录入、输入清洗、大小写去重、英文严格拼写、中文多义项、间隔复习、每日主题日期稳定性与相邻日轮换、自动同步开关、冲突义项与分组合并、AI 严格 JSON 校验、格式错误自动重试、超时错误，以及真实启动 Node 服务并通过本地 OpenAI-compatible mock 服务完成 HTTP 代理测试。

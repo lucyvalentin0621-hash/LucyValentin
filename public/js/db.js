@@ -1,3 +1,5 @@
+import { nextQuizReview } from "./core.js";
+
 const DB_NAME = "vocab-trail-db";
 const DB_VERSION = 4;
 const WORDS = "words";
@@ -153,10 +155,21 @@ export async function updateWordAfterAnswer(key, isCorrect, { silent = false } =
   const store = transaction.objectStore(WORDS);
   const word = await requestToPromise(store.get(key));
   if (word) {
+    const now = Date.now();
     word.correctCount = Number(word.correctCount || 0) + (isCorrect ? 1 : 0);
     word.wrongCount = Number(word.wrongCount || 0) + (isCorrect ? 0 : 1);
-    word.lastReviewedAt = Date.now();
-    word.updatedAt = word.lastReviewedAt;
+    const schedule = nextQuizReview(word, isCorrect, now);
+    word.correctStreak = schedule.correctStreak;
+    word.wrongStreak = schedule.wrongStreak;
+    word.lastReviewedAt = now;
+    word.lastResult = isCorrect ? "correct" : "wrong";
+    word.nextReviewAt = schedule.nextReviewAt;
+    word.reviewIntervalDays = schedule.intervalDays;
+    word.answerHistory = [
+      ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
+      { correct: Boolean(isCorrect), answeredAt: now },
+    ].slice(-40);
+    word.updatedAt = now;
     store.put(word);
   }
   await transactionDone(transaction);

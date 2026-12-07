@@ -24,19 +24,19 @@ const photoThemes = [
 
 const pexelsThemes = [
   ["lake-moraine-01", "417074", "50% 50%", "54% 48%"],
-  ["morning-market-02", "32444393", "50% 45%", "54% 42%"],
+  ["morning-market-02", "31921460", "50% 50%", "52% 48%"],
   ["old-town-03", "20053542", "50% 48%", "56% 42%"],
   ["waterfall-04", "210186", "50% 46%", "58% 45%"],
-  ["market-vegetables-05", "14482961", "54% 50%", "58% 46%"],
+  ["market-vegetables-05", "29487648", "50% 50%", "52% 48%"],
   ["cafe-outdoor-06", "30858979", "50% 50%", "52% 48%"],
   ["dubai-fog-07", "325185", "50% 46%", "54% 43%"],
   ["old-town-08", "6459923", "50% 48%", "56% 45%"],
-  ["market-food-09", "36379351", "52% 46%", "54% 43%"],
+  ["market-food-09", "25078478", "50% 48%", "52% 44%"],
   ["mountain-stars-10", "355465", "50% 45%", "52% 42%"],
   ["night-neon-11", "30315838", "50% 48%", "55% 45%"],
   ["old-town-12", "1666025", "50% 46%", "55% 43%"],
   ["lake-panorama-13", "358482", "50% 50%", "52% 48%"],
-  ["rain-street-14", "6450736", "50% 48%", "54% 45%"],
+  ["rain-street-14", "14701909", "50% 48%", "54% 45%"],
   ["green-railway-15", "34950", "50% 50%", "53% 48%"],
   ["old-town-16", "37505438", "50% 45%", "55% 42%"],
   ["night-pizzeria-17", "30129374", "50% 50%", "54% 48%"],
@@ -47,12 +47,12 @@ const pexelsThemes = [
   ["shop-flower-22", "31979031", "50% 46%", "53% 43%"],
   ["market-aerial-23", "14336999", "50% 52%", "50% 50%"],
   ["night-rain-24", "19765661", "50% 46%", "54% 43%"],
-  ["cafe-street-25", "16776926", "50% 50%", "52% 48%"],
+  ["cafe-street-25", "33386968", "50% 48%", "52% 45%"],
   ["railway-street-26", "11495691", "50% 46%", "54% 44%"],
   ["station-bw-27", "26977312", "50% 48%", "54% 45%"],
   ["station-people-28", "10151451", "50% 46%", "54% 43%"],
   ["subway-bw-29", "2913522", "50% 48%", "54% 45%"],
-  ["station-street-30", "2887920", "50% 46%", "54% 43%"],
+  ["station-street-30", "34476104", "50% 50%", "52% 48%"],
 ];
 
 function focusPercent(value) {
@@ -139,7 +139,16 @@ async function buildPexelsThemes() {
   const browser = await chromium.launch({ executablePath: browserExecutable, headless: true });
   const page = await browser.newPage();
   try {
-    for (const [id, photoId, desktopFocus, mobileFocus] of pexelsThemes) {
+    const requestedIds = new Set(
+      String(process.env.THEME_IDS || "")
+        .split(",")
+        .map((value) => value.trim())
+        .filter(Boolean)
+    );
+    const themes = requestedIds.size
+      ? pexelsThemes.filter(([id]) => requestedIds.has(id))
+      : pexelsThemes;
+    for (const [id, photoId, desktopFocus, mobileFocus] of themes) {
       const dir = path.join(themesDir, id);
       await mkdir(dir, { recursive: true });
       const sourceUrls = [
@@ -256,4 +265,4 @@ async function buildVectorThemes() {
 }
 
 await buildPexelsThemes();
-console.log(`Built ${pexelsThemes.length} daily photography themes.`);
+console.log(`Built ${pexelsThemes.length} daily photography theme definitions.`);

@@ -5,6 +5,8 @@ const SYNC_DELAY_MS = 1400;
 const POLL_INTERVAL_MS = 30_000;
 const PAGE_SIZE = 500;
 const UPSERT_SIZE = 100;
+const AI_TIMEOUT_MS = 35_000;
+const DEVICE_STORAGE_KEY = "vocab-trail-device-id-v1";
 
 function safeJson(text) {
   if (!text) return null;
@@ -50,6 +52,55 @@ function unsafeBrowserKey(key) {
     }
   }
   return "";
+}
+
+function deviceId() {
+  try {
+    const stored = localStorage.getItem(DEVICE_STORAGE_KEY);
+    if (stored) return stored;
+    const next =
+      globalThis.crypto?.randomUUID?.() ||
+      `device-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    localStorage.setItem(DEVICE_STORAGE_KEY, next);
+    return next;
+  } catch {
+    return "storage-unavailable";
+  }
+}
+
+function networkError(message, code, cause = null) {
+  const error = new Error(message);
+  error.code = code;
+  error.status = 0;
+  error.retryable = true;
+  if (cause) error.cause = cause;
+  return error;
+}
+
+function aiResponseError(data, status) {
+  const code = data?.error?.code || "AI_REQUEST_FAILED";
+  const messages = {
+    INVALID_SESSION: "登录已失效。请重新登录，或使用免登录 AI 额度。",
+    AUTH_REQUIRED: "登录后才能继续使用 AI。",
+    AI_NOT_ALLOWED: "当前账号没有 AI 使用权限。",
+    AI_DAILY_LIMIT: "今天的 AI 使用额度已用完。",
+    GUEST_DAILY_LIMIT: "本设备今天的免登录 AI 额度已用完，请登录后继续。",
+    AI_INSUFFICIENT_BALANCE: "AI 服务余额不足，暂时无法识别。",
+    AI_RATE_LIMITED: "AI 服务当前限流，请稍后重试。",
+    AI_TIMEOUT: "AI 识别超时，请稍后重试。",
+    AI_NOT_CONFIGURED: "AI 服务尚未完成服务端配置。",
+    AI_INVALID_JSON: "AI 返回内容无法识别，已自动重试。",
+    INVALID_INPUT: "词条格式不符合识别要求。",
+    METHOD_NOT_ALLOWED: "AI 服务版本过旧，健康检查接口尚未部署。",
+  };
+  const error = new Error(
+    messages[code] ||
+      errorMessage(data?.error || data, `AI 请求失败（HTTP ${status}）。`)
+  );
+  error.code = code;
+  error.status = status;
+  error.retryable = ![400, 401, 402, 403, 429].includes(status);
+  return error;
 }
 
 export class CloudService {
@@ -180,9 +231,12 @@ export class CloudService {
       });
     } catch (error) {
       if (error.name === "AbortError") {
-        throw new Error("连接云端超时，请稍后重试。");
+        throw networkError("连接服务超时，请稍后重试。", "NETWORK_TIMEOUT", error);
       }
-      throw new Error("无法连接云端，请检查网络。");
+      if (globalThis.navigator?.onLine === false) {
+        throw networkError("当前没有网络连接。", "OFFLINE", error);
+      }
+      throw networkError("服务不可达，请检查网络或稍后重试。", "SERVICE_UNREACHABLE", error);
     } finally {
       clearTimeout(timer);
     }
@@ -278,13 +332,14 @@ export class CloudService {
 
   async authRest(path, options = {}, retry = true) {
     const token = await this.accessToken();
+    const { timeoutMs = 20_000, ...requestOptions } = options;
     const response = await this.request(`${this.config.supabaseUrl}${path}`, {
-      ...options,
+      ...requestOptions,
       headers: {
         ...this.authHeaders(token),
-        ...(options.headers || {}),
+        ...(requestOptions.headers || {}),
       },
-    });
+    }, timeoutMs);
     if (response.status === 401 && retry) {
       await this.refreshSession();
       return this.authRest(path, options, false);
@@ -348,31 +403,58 @@ export class CloudService {
   }
 
   async recognizeWords(words) {
-    if (!this.signedIn) throw new Error("登录后才能使用 AI 辅助释义。");
-    const response = await this.authRest("/functions/v1/recognize", {
+    const requestOptions = {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        "X-Vocab-Client": "vocab-trail-web",
+        "X-Vocab-Device": deviceId(),
       },
       body: JSON.stringify({ items: words }),
-    });
+      timeoutMs: AI_TIMEOUT_MS,
+    };
+    const response = this.signedIn
+      ? await this.authRest("/functions/v1/recognize", requestOptions)
+      : await this.request(
+          `${this.config.supabaseUrl}/functions/v1/recognize`,
+          {
+            ...requestOptions,
+            headers: {
+              ...this.authHeaders(),
+              ...requestOptions.headers,
+            },
+          },
+          AI_TIMEOUT_MS
+        );
     const data = safeJson(await response.text());
     if (!response.ok) {
-      const error = new Error(
-        errorMessage(
-          data?.error || data,
-          response.status === 429
-            ? "今天的 AI 使用额度已用完。"
-            : `AI 请求失败（HTTP ${response.status}）。`
-        )
-      );
-      error.code = data?.error?.code || "AI_REQUEST_FAILED";
-      error.status = response.status;
-      error.retryable = ![400, 401, 403, 429].includes(response.status);
-      throw error;
+      throw aiResponseError(data, response.status);
     }
     if (!Array.isArray(data?.items)) {
       throw new Error("AI 服务返回的数据格式错误。");
+    }
+    return data;
+  }
+
+  async healthCheck() {
+    if (!this.configured) {
+      throw networkError("AI 服务地址尚未配置。", "AI_NOT_CONFIGURED");
+    }
+    const response = await this.request(
+      `${this.config.supabaseUrl}/functions/v1/recognize`,
+      {
+        headers: {
+          ...this.authHeaders(),
+          Accept: "application/json",
+          "X-Vocab-Client": "vocab-trail-web",
+        },
+        cache: "no-store",
+      },
+      10_000
+    );
+    const data = safeJson(await response.text());
+    if (!response.ok || data?.status !== "ok") {
+      throw aiResponseError(data, response.status);
     }
     return data;
   }

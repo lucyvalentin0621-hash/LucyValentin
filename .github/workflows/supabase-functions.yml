@@ -1,0 +1,42 @@
+name: Deploy Supabase AI function
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/**"
+      - ".github/workflows/supabase-functions.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+    steps:
+      - name: Check deployment credential
+        id: credential
+        shell: bash
+        run: |
+          if [ -n "$SUPABASE_ACCESS_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "SUPABASE_ACCESS_TOKEN is not configured; skipping function deployment."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.credential.outputs.available == 'true'
+
+      - uses: supabase/setup-cli@v1
+        if: steps.credential.outputs.available == 'true'
+        with:
+          version: latest
+
+      - name: Deploy recognize function
+        if: steps.credential.outputs.available == 'true'
+        run: supabase functions deploy recognize --project-ref saiyszpfqohwihdegioj

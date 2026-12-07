@@ -21,7 +21,7 @@
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
-  <body>
+  <body data-view="home">
     <a class="skip-link" href="#mainContent">跳到主要内容</a>
     <header class="site-header">
       <div class="header-inner">
@@ -33,19 +33,25 @@
         </a>
         <nav class="main-nav" aria-label="主导航">
           <button class="nav-button is-active" type="button" data-view="home">首页</button>
-          <button class="nav-button" type="button" data-view="library">词库</button>
-          <button class="nav-button" type="button" data-view="shared">词书</button>
-          <button class="nav-button" type="button" data-view="memorize">记背</button>
           <button class="nav-button" type="button" data-view="study">学习</button>
+          <button class="nav-button" type="button" data-view="library">词库</button>
           <button class="nav-button" type="button" data-view="stats">统计</button>
-          <button class="nav-button" type="button" data-view="data">备份</button>
+          <button class="nav-button" id="profileNavButton" type="button">我的</button>
         </nav>
+        <details class="more-nav" id="moreNav">
+          <summary>更多</summary>
+          <div class="more-nav-menu">
+            <button type="button" data-view="shared">共同词书</button>
+            <button type="button" data-view="memorize">记背模式</button>
+            <button type="button" data-view="data">备份与设置</button>
+          </div>
+        </details>
         <div class="service-state" id="serviceState" role="status" aria-live="polite">
           <span class="state-dot"></span>
           <span id="serviceStateText">本地</span>
         </div>
-        <button class="theme-button" id="themeButton" type="button">风格</button>
-        <button class="account-button" id="accountButton" type="button">登录</button>
+        <button class="theme-button" id="themeButton" type="button">照片</button>
+        <button class="account-button" id="accountButton" type="button">我的</button>
       </div>
     </header>
 
@@ -94,10 +100,10 @@
               <button class="button button-primary home-start" id="startLearningButton" type="button">
                 开始学习
               </button>
-              <button class="button button-secondary" id="chooseGroupButton" type="button">
+              <button class="button button-secondary" id="chooseGroupButton" type="button" hidden>
                 选择单词分组
               </button>
-              <button class="button button-quiet" id="homeLibraryButton" type="button">
+              <button class="button button-quiet" id="homeLibraryButton" type="button" hidden>
                 词库管理
               </button>
               <button class="button button-secondary" id="resumeLearningButton" type="button" hidden>
@@ -106,15 +112,6 @@
             </div>
           </div>
         </div>
-        <section class="daily-ritual" aria-label="每日打卡">
-          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡"></div>
-          <div class="ritual-action">
-            <span id="checkinStreak">连续 0 天</span>
-            <button class="button button-primary button-small" id="checkInButton" type="button">
-              今日打卡
-            </button>
-          </div>
-        </section>
       </section>
 
       <section class="app-view" id="view-library" aria-labelledby="libraryHeading" hidden>
@@ -508,10 +505,11 @@
 
             <label class="field-label" for="quizMode">抽背模式</label>
             <select id="quizMode">
+              <option value="choice" selected>四选一学习（默认）</option>
               <option value="zh-en">中文释义 → 英文拼写</option>
               <option value="audio">听音拼写</option>
               <option value="en-zh">英文 → 中文意思</option>
-              <option value="mixed" selected>混合模式</option>
+              <option value="mixed">混合拼写与释义</option>
             </select>
 
             <label class="field-label" for="quizCount">本轮题数</label>
@@ -542,10 +540,14 @@
               <select id="voiceSelect">
                 <option value="">浏览器默认英文语音</option>
               </select>
+              <div class="form-actions compact-actions">
+                <button class="button button-small button-quiet" id="voiceUsButton" type="button">美式发音</button>
+                <button class="button button-small button-quiet" id="voiceUkButton" type="button">英式发音</button>
+              </div>
               <label class="field-label range-label" for="speechRate">
-                语速 <output id="speechRateValue" for="speechRate">0.85</output>×
+                语速 <output id="speechRateValue" for="speechRate">0.75</output>×
               </label>
-              <input id="speechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.85" />
+              <input id="speechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.75" />
             </div>
           </aside>
 
@@ -588,6 +590,18 @@
                   <button class="button button-secondary" id="playAudioButton" type="button">播放读音</button>
                   <button class="button button-quiet" id="replayAudioButton" type="button">再听一次</button>
                 </div>
+                <div class="quiz-speed-controls" id="quizSpeedControls" hidden>
+                  <button class="button button-small button-quiet" type="button" data-quiz-rate="0.6">0.6×</button>
+                  <button class="button button-small button-secondary" type="button" data-quiz-rate="0.75">0.75×</button>
+                  <button class="button button-small button-quiet" type="button" data-quiz-rate="0.9">0.9×</button>
+                  <button class="button button-small button-quiet" type="button" data-quiz-rate="1">1×</button>
+                  <input id="quizSpeechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.75" aria-label="答题语速" />
+                  <button class="button button-small button-secondary" id="slowReplayButton" type="button">慢速再听</button>
+                </div>
+                <div class="answer-choices" id="answerChoices" hidden></div>
+                <div class="choice-skip-row" id="choiceSkipRow" hidden>
+                  <button class="button button-quiet" id="choiceSkipButton" type="button">跳过此题</button>
+                </div>
                 <form id="answerForm" class="answer-form" autocomplete="off">
                   <label class="sr-only" for="answerInput">输入答案</label>
                   <input
@@ -616,6 +630,7 @@
                   <strong id="feedbackTitle"></strong>
                 </div>
                 <div class="feedback-answer" id="feedbackAnswer"></div>
+                <div class="feedback-details" id="feedbackDetails"></div>
                 <button class="button button-primary next-question-button" id="nextQuestionButton" type="button">
                   下一题
                 </button>
@@ -672,6 +687,16 @@
         <div class="section-intro">
           <h1 id="statsHeading">学习统计</h1>
         </div>
+
+        <section class="daily-ritual" aria-label="每日打卡">
+          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡"></div>
+          <div class="ritual-action">
+            <span id="checkinStreak">连续 0 天</span>
+            <button class="button button-primary button-small" id="checkInButton" type="button">
+              今日打卡
+            </button>
+          </div>
+        </section>
 
         <div class="stat-grid">
           <article class="stat-card accent">

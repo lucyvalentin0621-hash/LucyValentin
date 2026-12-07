@@ -21,6 +21,7 @@ import {
 } from "./js/themes.js";
 import {
   buildRoundQueue,
+  buildChoiceOptions,
   chooseQuestionType,
   eligibleQuizWords,
   formatMeanings,
@@ -45,20 +46,21 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
 const DEFAULT_SETTINGS = {
-  mode: "mixed",
+  mode: "choice",
   count: "10",
   memorizeWordbook: "local",
   memorizeCount: "10",
   quizGroupIds: ["all"],
   autoSyncEnabled: true,
   voiceURI: "",
-  rate: 0.85,
+  rate: 0.75,
   aiEnabled: false,
   wordbook: "local",
   checkinDates: [],
 };
 
 const MODE_LABELS = {
+  choice: "四选一学习",
   "zh-en": "中文释义 → 英文拼写",
   audio: "听音拼写",
   "en-zh": "英文 → 中文意思",
@@ -66,6 +68,10 @@ const MODE_LABELS = {
 };
 
 const QUESTION_LABELS = {
+  "choice-en-zh": "看英文，选中文",
+  "choice-zh-en": "看中文，选英文",
+  "choice-audio-zh": "听读音，选释义",
+  "choice-audio-spelling": "听读音，选拼写",
   "zh-en": "看中文，写英文",
   audio: "听读音，写英文",
   "en-zh": "看英文，写中文",
@@ -137,6 +143,8 @@ const state = {
   recognizing: false,
   localValidating: false,
   aiConfigured: null,
+  aiHealth: null,
+  aiHealthError: "",
   healthError: false,
   lastApiError: "",
   aiQuota: null,
@@ -168,6 +176,8 @@ const elements = {
   serviceState: $("#serviceState"),
   serviceStateText: $("#serviceStateText"),
   accountButton: $("#accountButton"),
+  profileNavButton: $("#profileNavButton"),
+  moreNav: $("#moreNav"),
   themeButton: $("#themeButton"),
   themeBackdropImage: $("#themeBackdropImage"),
   themeDialog: $("#themeDialog"),
@@ -294,6 +304,8 @@ const elements = {
   memoryAgainButton: $("#memoryAgainButton"),
   endMemorizeButton: $("#endMemorizeButton"),
   voiceSelect: $("#voiceSelect"),
+  voiceUsButton: $("#voiceUsButton"),
+  voiceUkButton: $("#voiceUkButton"),
   speechRate: $("#speechRate"),
   speechRateValue: $("#speechRateValue"),
   speechSupportLabel: $("#speechSupportLabel"),
@@ -309,6 +321,12 @@ const elements = {
   audioControls: $("#audioControls"),
   playAudioButton: $("#playAudioButton"),
   replayAudioButton: $("#replayAudioButton"),
+  quizSpeedControls: $("#quizSpeedControls"),
+  quizSpeechRate: $("#quizSpeechRate"),
+  slowReplayButton: $("#slowReplayButton"),
+  answerChoices: $("#answerChoices"),
+  choiceSkipRow: $("#choiceSkipRow"),
+  choiceSkipButton: $("#choiceSkipButton"),
   answerForm: $("#answerForm"),
   answerInput: $("#answerInput"),
   submitAnswerButton: $("#submitAnswerButton"),
@@ -318,6 +336,7 @@ const elements = {
   feedbackIcon: $("#feedbackIcon"),
   feedbackTitle: $("#feedbackTitle"),
   feedbackAnswer: $("#feedbackAnswer"),
+  feedbackDetails: $("#feedbackDetails"),
   nextQuestionButton: $("#nextQuestionButton"),
   endRoundButton: $("#endRoundButton"),
   resultAccuracy: $("#resultAccuracy"),
@@ -945,13 +964,22 @@ async function loadAllData() {
   state.words = state.words.map((word) => ({
     ...word,
     groupIds: normalizeGroupIds(word.groupIds),
+    correctCount: Math.max(0, Number(word.correctCount || 0)),
+    wrongCount: Math.max(0, Number(word.wrongCount || 0)),
+    correctStreak: Math.max(0, Number(word.correctStreak || 0)),
+    wrongStreak: Math.max(0, Number(word.wrongStreak || 0)),
+    lastResult: word.lastResult === "correct" || word.lastResult === "wrong"
+      ? word.lastResult
+      : "",
+    answerHistory: Array.isArray(word.answerHistory) ? word.answerHistory.slice(-40) : [],
+    reviewSchemaVersion: 2,
   }));
   state.sessions = sessions;
   state.settings = {
     ...DEFAULT_SETTINGS,
     ...(savedSettings && typeof savedSettings === "object" ? savedSettings : {}),
   };
-  if (!Object.hasOwn(MODE_LABELS, state.settings.mode)) state.settings.mode = "mixed";
+  if (!Object.hasOwn(MODE_LABELS, state.settings.mode)) state.settings.mode = "choice";
   if (!["10", "20", "30", "all"].includes(String(state.settings.count))) {
     state.settings.count = "10";
   }
@@ -967,7 +995,7 @@ async function loadAllData() {
   ) {
     state.settings.wordbook = "local";
   }
-  state.settings.rate = Math.min(1.5, Math.max(0.5, Number(state.settings.rate) || 0.85));
+  state.settings.rate = Math.min(1.5, Math.max(0.5, Number(state.settings.rate) || 0.75));
   state.settings.aiEnabled = state.settings.aiEnabled === true;
   state.settings.autoSyncEnabled = state.settings.autoSyncEnabled !== false;
   state.settings.quizGroupIds = normalizeGroupIds(state.settings.quizGroupIds);
@@ -1004,31 +1032,47 @@ function applySettingsToForm() {
   elements.memorizeCount.value = String(state.settings.memorizeCount);
   elements.speechRate.value = String(state.settings.rate);
   elements.speechRateValue.textContent = Number(state.settings.rate).toFixed(2);
+  elements.quizSpeechRate.value = String(state.settings.rate);
+  for (const button of $$("[data-quiz-rate]")) {
+    button.classList.toggle(
+      "button-secondary",
+      Number(button.dataset.quizRate) === Number(state.settings.rate)
+    );
+    button.classList.toggle(
+      "button-quiet",
+      Number(button.dataset.quizRate) !== Number(state.settings.rate)
+    );
+  }
 }
 
 async function fetchHealth() {
   if (!navigator.onLine) {
     state.healthError = true;
+    state.aiConfigured = false;
+    state.aiHealth = null;
+    state.aiHealthError = "当前没有网络连接。";
     renderServiceState();
     return;
   }
   try {
-    const response = await fetch(new URL("api/health", document.baseURI), {
-      headers: { Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error("Health request failed");
-    const data = await response.json();
+    const data = await state.cloud.healthCheck();
+    state.aiHealth = data;
     state.aiConfigured = Boolean(data.aiConfigured);
+    state.aiHealthError = data.aiConfigured ? "" : "AI 服务尚未配置。";
     state.healthError = false;
-    if (Number.isFinite(Number(data.batchSize))) {
-      state.recognitionBatchSize = Math.min(20, Math.max(1, Number(data.batchSize)));
+    const reportedBatchSize = state.cloud.signedIn
+      ? data.batchSize
+      : data.guestBatchSize || data.batchSize;
+    if (Number.isFinite(Number(reportedBatchSize))) {
+      state.recognitionBatchSize = Math.min(20, Math.max(1, Number(reportedBatchSize)));
     }
     if (Number.isFinite(Number(data.maxInputChars))) {
       state.maxInputChars = Math.min(160, Math.max(20, Number(data.maxInputChars)));
     }
-  } catch {
-    state.aiConfigured = null;
+  } catch (error) {
+    state.aiConfigured = false;
+    state.aiHealth = null;
+    state.aiHealthError = error.message || "AI 服务不可达。";
     state.healthError = true;
   }
   renderServiceState();
@@ -1089,7 +1133,10 @@ function renderCloudState(cloud) {
     elements.cloudSetupText.textContent =
       "数据仅保存在本机";
   }
-  elements.accountButton.textContent = cloud.signedIn ? "账户" : "登录";
+  elements.accountButton.textContent = "我的";
+  elements.accountButton.title = cloud.signedIn
+    ? `已登录：${cloud.user?.email || "账户"}`
+    : "登录或管理本机数据";
   elements.loginPane.hidden = cloud.signedIn;
   elements.accountPane.hidden = !cloud.signedIn;
   elements.loginButton.disabled = cloud.syncing || !cloud.configured;
@@ -1129,24 +1176,29 @@ function renderCloudState(cloud) {
 
 function updateAIAccessUI() {
   const cloud = state.cloud.getState();
-  const canToggle = cloud.configured && cloud.signedIn && !state.recognizing;
+  const endpointAvailable = state.aiConfigured === true;
+  const canToggle = endpointAvailable && !state.recognizing;
   elements.aiToggle.disabled = !canToggle;
   elements.aiToggle.checked = canToggle && state.settings.aiEnabled === true;
-  if (!cloud.configured) {
-    elements.aiAccessHint.textContent = "不可用";
-  } else if (!cloud.signedIn) {
-    elements.aiAccessHint.textContent = "登录后可用";
+  if (!endpointAvailable) {
+    elements.aiAccessHint.textContent = state.aiHealthError || "服务不可达";
+  } else if (!cloud.signedIn && state.aiHealth?.guestAiEnabled) {
+    elements.aiAccessHint.textContent = state.settings.aiEnabled
+      ? "免登录额度可用"
+      : "可直接开启";
   } else if (state.settings.aiEnabled) {
     elements.aiAccessHint.textContent = "已开启";
+  } else if (!cloud.signedIn) {
+    elements.aiAccessHint.textContent = "登录后可用";
   } else {
     elements.aiAccessHint.textContent = "已关闭";
   }
   elements.recognizeButton.disabled =
     state.recognizing ||
-    !cloud.signedIn ||
+    !endpointAvailable ||
     !state.settings.aiEnabled;
-  elements.recognizeButton.title = !cloud.signedIn
-    ? "请先登录"
+  elements.recognizeButton.title = !endpointAvailable
+    ? state.aiHealthError || "AI 服务不可达"
     : !state.settings.aiEnabled
       ? "请先开启 AI"
       : "AI 识别英文";
@@ -1169,6 +1221,7 @@ async function handleCloudLogin(event) {
     await state.cloud.signIn(elements.loginEmail.value, elements.loginPassword.value);
     elements.loginPassword.value = "";
     await reloadAfterCloudChange();
+    await fetchHealth();
   } catch (error) {
     elements.loginError.textContent = error.message;
     elements.loginError.hidden = false;
@@ -1277,10 +1330,10 @@ function renderVoiceOptions(voices) {
   elements.speechSupportLabel.textContent = voices.length ? `${voices.length} 个语音` : "可用";
 }
 
-function speakWord(word, { quiet = false } = {}) {
+function speakWord(word, { quiet = false, rate = state.settings.rate } = {}) {
   const result = state.speech.speak(word, {
     voiceURI: state.settings.voiceURI,
-    rate: state.settings.rate,
+    rate,
   });
   if (!result.ok && !quiet) toast(result.message, "error");
   return result;
@@ -1303,6 +1356,8 @@ function switchView(view, { updateHash = true } = {}) {
     switchView("study", { updateHash });
     return;
   }
+  document.body.dataset.view = target;
+  if (elements.moreNav) elements.moreNav.open = false;
   for (const button of $$(".nav-button")) {
     button.classList.toggle(
       "is-active",
@@ -1401,15 +1456,8 @@ function updateRecognitionPanel(run = state.recognition) {
 }
 
 async function requestRecognitionBatch(entries) {
-  if (!state.cloud.signedIn) {
-    throw new ApiError("请先登录指定账号，再使用 AI 辅助释义。", {
-      code: "AUTH_REQUIRED",
-      retryable: false,
-      status: 401,
-    });
-  }
   if (!state.settings.aiEnabled) {
-    throw new ApiError("当前账号没有开启 AI 辅助释义。", {
+    throw new ApiError("当前没有开启 AI 辅助释义。", {
       code: "AI_DISABLED",
       retryable: false,
       status: 403,
@@ -1420,13 +1468,8 @@ async function requestRecognitionBatch(entries) {
     if (data.quota) state.aiQuota = data.quota;
     return data.items;
   } catch (error) {
-    if (error.name === "AbortError") {
-      throw new ApiError("识别请求超时，请检查网络后重试。", {
-        code: "CLIENT_TIMEOUT",
-      });
-    }
     if (error instanceof ApiError) throw error;
-    throw new ApiError(error.message || "无法连接识别服务，请检查网络。", {
+    throw new ApiError(error.message || "AI 服务暂时不可用。", {
       code: error.code || "NETWORK_ERROR",
       status: error.status || 0,
       retryable: error.retryable !== false,
@@ -1650,10 +1693,6 @@ function finishRecognitionInputs(run) {
 async function handleRecognizeSubmit(singleOnly = false) {
   if (state.recognizing) {
     toast("当前批次仍在识别，请等待完成。");
-    return;
-  }
-  if (!state.cloud.signedIn) {
-    toast("请先登录指定账号，再使用 AI 辅助释义。", "error", 5200);
     return;
   }
   if (!state.settings.aiEnabled) {
@@ -2040,17 +2079,12 @@ function renderHome() {
   elements.homeTodayLearned.textContent = String(todayLearnedKeys().size);
   const streak = checkinStreak(state.settings.checkinDates || []);
   elements.homeStreak.textContent = `${streak} 天`;
-  const hasWords = eligibleQuizWords(state.words).length > 0;
-  elements.startLearningButton.textContent = hasWords ? "开始学习" : "添加第一组单词";
-  const resumable = Boolean(state.round || state.memorizeSession || state.lastResult);
-  elements.resumeLearningButton.hidden = !resumable;
-  elements.resumeLearningButton.textContent = state.round
+  elements.startLearningButton.textContent = state.round
     ? "继续上次抽背"
     : state.memorizeSession
       ? "继续上次记背"
-      : state.lastResult?.wrongWords?.length
-        ? "只练上次错题"
-        : "查看上次成绩";
+      : "开始今天的学习";
+  elements.resumeLearningButton.hidden = true;
 }
 
 function groupLearningProgress(wordList) {
@@ -2091,17 +2125,31 @@ function renderClassificationGroups() {
     );
     button.type = "button";
     button.dataset.classifyGroup = card.id;
+    button.setAttribute("role", "checkbox");
+    button.setAttribute("aria-checked", scope.has(card.id) ? "true" : "false");
     const progress = groupLearningProgress(card.words);
     const percent = progress.total ? Math.round((progress.learned / progress.total) * 100) : 0;
     const bar = element("span", "classification-group-progress");
     const fill = document.createElement("i");
     fill.style.width = `${percent}%`;
     bar.append(fill);
-    button.append(
-      element("strong", "", card.name),
-      element("span", "", `${progress.total} 个词 · 已学 ${progress.learned}`),
-      bar
+    const check = element(
+      "span",
+      "classification-group-check",
+      scope.has(card.id) ? "✓" : ""
     );
+    check.setAttribute("aria-hidden", "true");
+    const copy = element("span", "classification-group-copy");
+    copy.append(
+      element("strong", "", card.name),
+      element("small", "", `${progress.total} 个词 · 已学 ${progress.learned}`)
+    );
+    const progressWrap = element("span", "classification-group-track");
+    progressWrap.append(
+      bar,
+      element("span", "classification-group-percent", `${percent}%`)
+    );
+    button.append(check, copy, progressWrap);
     elements.classificationGroupList.append(button);
   }
   elements.classifyScopeLabel.textContent = selectedQuizScopeLabel();
@@ -2411,6 +2459,11 @@ async function applyBulkGroupOperation(mode) {
 
 function wordMatchesQuizScope(word) {
   const scope = normalizeGroupIds(state.settings.quizGroupIds);
+  return wordMatchesGroupScope(word, scope);
+}
+
+function wordMatchesGroupScope(word, scopeValue) {
+  const scope = normalizeGroupIds(scopeValue);
   if (!scope.length || scope.includes("all")) return true;
   if (scope.includes("none")) return false;
   const ids = wordGroupIds(word);
@@ -3905,6 +3958,7 @@ function createRound({
     mode: state.settings.mode,
     count,
     poolKeys,
+    prioritizeDue: wordbookId === "local" && !poolKeys,
   });
   if (!queue.keys.length) {
     toast(
@@ -3938,6 +3992,10 @@ function createRound({
       wordbookId === "local"
         ? selectedQuizScopeLabel()
         : WORDBOOK_LABELS[wordbookId] || wordbookId,
+    scopeGroupIds:
+      wordbookId === "local"
+        ? [...normalizeGroupIds(state.settings.quizGroupIds)]
+        : ["all"],
     wordSnapshot,
     current: {
       key: queue.keys[0],
@@ -4043,6 +4101,183 @@ function currentRoundWord() {
   return current && current.recognized ? current : null;
 }
 
+function isChoiceQuestion(type) {
+  return String(type || "").startsWith("choice-");
+}
+
+function isAudioQuestion(type) {
+  return type === "audio" || type.startsWith("choice-audio-");
+}
+
+function choicePrimaryCandidates(round, word) {
+  if (round.wordbookId !== "local") {
+    return Object.values(round.wordSnapshot || {});
+  }
+  return state.words.filter((candidate) =>
+    wordMatchesGroupScope(candidate, round.scopeGroupIds || state.settings.quizGroupIds)
+  );
+}
+
+function ensureChoiceOptions(round, word) {
+  if (!round?.current || !isChoiceQuestion(round.current.type)) return [];
+  if (Array.isArray(round.current.options) && round.current.options.length) {
+    return round.current.options;
+  }
+  const primary = choicePrimaryCandidates(round, word);
+  const fallback = [...state.words, ...Object.values(round.wordSnapshot || {})];
+  const options = buildChoiceOptions(word, round.current.type, {
+    primaryCandidates: primary,
+    fallbackCandidates: fallback,
+  });
+  const fallbackLabels = ["以上都不对", "暂无匹配释义", "不在这组选项中"];
+  for (const label of fallbackLabels) {
+    if (options.length >= 4) break;
+    options.push({
+      key: `none-${options.length}`,
+      label,
+      correct: false,
+    });
+  }
+  round.current.options = options;
+  persistActiveRound();
+  return options;
+}
+
+function renderAnswerChoices(round, word) {
+  clearElement(elements.answerChoices);
+  if (!isChoiceQuestion(round.current.type)) {
+    elements.answerChoices.hidden = true;
+    elements.choiceSkipRow.hidden = true;
+    return;
+  }
+  const options = ensureChoiceOptions(round, word);
+  const feedback = round.feedback;
+  for (const [index, option] of options.entries()) {
+    const button = element("button", "answer-choice");
+    button.type = "button";
+    button.dataset.choiceKey = option.key;
+    button.disabled = Boolean(feedback);
+    const stateLabel = element("span", "answer-choice-state", "");
+    if (feedback) {
+      const selected = feedback.selectedKey === option.key;
+      if (option.correct) {
+        button.classList.add("is-correct");
+        stateLabel.textContent = "正确答案 ✓";
+      } else if (selected) {
+        button.classList.add("is-wrong");
+        stateLabel.textContent = "你的选择 ×";
+      }
+    }
+    button.append(
+      element("span", "answer-choice-index", String.fromCharCode(65 + index)),
+      element("span", "answer-choice-label", option.label),
+      stateLabel
+    );
+    elements.answerChoices.append(button);
+  }
+  elements.answerChoices.hidden = false;
+  elements.choiceSkipRow.hidden = Boolean(feedback);
+}
+
+async function submitChoiceAnswer(option) {
+  const round = state.round;
+  if (!round?.current || round.feedback || !option) return;
+  const word = currentRoundWord();
+  if (!word) {
+    await reconcileActiveRound();
+    return;
+  }
+  const correct = option.correct === true;
+  const feedback = {
+    correct,
+    skipped: false,
+    matchType: correct ? "choice" : "none",
+    matchedMeaning: option.label,
+    type: round.current.type,
+    selectedKey: option.key,
+    userAnswer: option.label,
+    word: {
+      key: word.key,
+      word: word.word,
+      meanings: [...word.meanings],
+      partOfSpeech: word.partOfSpeech || "",
+      phonetic: word.phonetic || "",
+      synonyms: [...(word.synonyms || [])],
+      derivatives: [...(word.derivatives || [])],
+      example: word.example ? { ...word.example } : null,
+    },
+  };
+  round.feedback = feedback;
+  round.history.push({
+    ...feedback.word,
+    type: round.current.type,
+    options: round.current.options.map((item) => ({ ...item })),
+    selectedKey: option.key,
+    correct,
+    skipped: false,
+    matchType: feedback.matchType,
+    userAnswer: option.label,
+    answeredAt: Date.now(),
+  });
+  if (round.wordbookId === "local") {
+    const updated = await db.updateWordAfterAnswer(word.key, correct);
+    if (updated) {
+      state.wordMap.set(updated.key, updated);
+      round.wordSnapshot[updated.key] = updated;
+      const index = state.words.findIndex((item) => item.key === updated.key);
+      if (index >= 0) state.words[index] = updated;
+    }
+  }
+  if (correct) speakWord(word.word, { quiet: true });
+  await persistActiveRound();
+  renderQuiz();
+  renderStats();
+}
+
+function renderFeedbackDetails(feedback) {
+  clearElement(elements.feedbackDetails);
+  const word = feedback.word || {};
+  if (word.phonetic) {
+    elements.feedbackDetails.append(
+      element("p", "", `读音：${word.phonetic}`)
+    );
+  }
+  if (word.example?.en) {
+    const example = element("p", "");
+    example.append(
+      element("strong", "", "例句："),
+      document.createTextNode(
+        `${word.example.en}${word.example.zh ? ` ${word.example.zh}` : ""}`
+      )
+    );
+    elements.feedbackDetails.append(example);
+  }
+  if (word.derivatives?.length) {
+    elements.feedbackDetails.append(
+      element("p", "", `记忆线索：关联衍生词 ${word.derivatives.slice(0, 4).join("、")}。`)
+    );
+  }
+  if (word.synonyms?.length) {
+    elements.feedbackDetails.append(
+      element(
+        "p",
+        "",
+        `相近词：${word.synonyms.slice(0, 4).join("、")}。请结合词性、搭配和例句区分。`
+      )
+    );
+  }
+  if (!word.derivatives?.length && !word.example?.en && !word.synonyms?.length) {
+    elements.feedbackDetails.append(
+      element("p", "", "暂无可靠记忆法，请结合当前释义复习。")
+    );
+  }
+  const speak = element("button", "button button-small button-secondary", "播放读音");
+  speak.type = "button";
+  speak.dataset.feedbackSpeak = word.word || "";
+  elements.feedbackDetails.append(speak);
+  elements.feedbackDetails.hidden = false;
+}
+
 function renderQuiz() {
   const hasRound = Boolean(state.round);
   elements.quizEmptyState.hidden = hasRound || Boolean(state.lastResult);
@@ -4084,15 +4319,27 @@ function renderQuiz() {
 
   clearElement(elements.questionPrompt);
   elements.audioControls.hidden = true;
+  elements.quizSpeedControls.hidden = true;
+  elements.answerChoices.hidden = true;
+  elements.choiceSkipRow.hidden = true;
   elements.questionKicker.textContent = QUESTION_LABELS[questionType];
+  const choiceQuestion = isChoiceQuestion(questionType);
+  const audioQuestion = isAudioQuestion(questionType);
 
-  if (questionType === "zh-en") {
+  if (
+    questionType === "zh-en" ||
+    questionType === "choice-zh-en"
+  ) {
     if (word.partOfSpeech) {
       elements.questionPrompt.append(element("span", "pos", word.partOfSpeech));
     }
     elements.questionPrompt.append(document.createTextNode(formatMeanings(word.meanings)));
     elements.audioControls.hidden = false;
-  } else if (questionType === "en-zh") {
+    elements.quizSpeedControls.hidden = false;
+  } else if (
+    questionType === "en-zh" ||
+    questionType === "choice-en-zh"
+  ) {
     if (word.partOfSpeech) {
       elements.questionPrompt.append(element("span", "pos", word.partOfSpeech));
     }
@@ -4101,8 +4348,13 @@ function renderQuiz() {
     elements.questionPrompt.classList.add("audio-prompt");
     elements.questionPrompt.append(element("span", "sound-glyph", "♪"));
     elements.audioControls.hidden = false;
+    elements.quizSpeedControls.hidden = false;
   }
-  if (questionType !== "audio") elements.questionPrompt.classList.remove("audio-prompt");
+  if (questionType === "choice-zh-en") {
+    elements.audioControls.hidden = true;
+    elements.quizSpeedControls.hidden = true;
+  }
+  if (!audioQuestion) elements.questionPrompt.classList.remove("audio-prompt");
 
   const questionToken = `${round.id}:${round.current.key}:${answeredCount}:${questionType}`;
   if (state.renderedQuestionToken !== questionToken && !round.feedback) {
@@ -4110,11 +4362,13 @@ function renderQuiz() {
   }
   state.renderedQuestionToken = questionToken;
 
-  elements.answerForm.hidden = Boolean(round.feedback);
+  elements.answerForm.hidden = Boolean(round.feedback) || choiceQuestion;
+  renderAnswerChoices(round, word);
   elements.answerFeedback.hidden = !round.feedback;
+  elements.feedbackDetails.hidden = !round.feedback;
   if (round.feedback) {
     renderFeedback(round.feedback);
-  } else {
+  } else if (!choiceQuestion) {
     elements.answerInput.disabled = false;
     elements.submitAnswerButton.disabled = false;
     elements.skipQuestionButton.disabled = false;
@@ -4124,7 +4378,7 @@ function renderQuiz() {
   }
   elements.nextQuestionButton.textContent = round.pending.length ? "下一题" : "查看本轮结果";
 
-  if (questionType === "audio" && !round.feedback && state.autoSpokenToken !== questionToken) {
+  if (audioQuestion && !round.feedback && state.autoSpokenToken !== questionToken) {
     state.autoSpokenToken = questionToken;
     setTimeout(() => speakWord(word.word, { quiet: true }), 120);
   }
@@ -4137,7 +4391,9 @@ function renderFeedback(feedback) {
   elements.feedbackTitle.textContent = feedback.skipped
     ? "本题已跳过"
     : feedback.correct
-      ? feedback.matchType === "synonym"
+      ? feedback.matchType === "choice"
+        ? "选择正确"
+        : feedback.matchType === "synonym"
         ? "回答正确 · 近义表达"
         : "回答正确"
       : "回答错误";
@@ -4152,6 +4408,7 @@ function renderFeedback(feedback) {
       element("span", "", `你的答案：${feedback.userAnswer}`)
     );
   }
+  renderFeedbackDetails(feedback);
   elements.answerInput.disabled = true;
   elements.submitAnswerButton.disabled = true;
   elements.skipQuestionButton.disabled = true;
@@ -4203,6 +4460,10 @@ async function submitCurrentAnswer(skipped = false) {
       word: word.word,
       meanings: [...word.meanings],
       partOfSpeech: word.partOfSpeech || "",
+      phonetic: word.phonetic || "",
+      synonyms: [...(word.synonyms || [])],
+      derivatives: [...(word.derivatives || [])],
+      example: word.example ? { ...word.example } : null,
     },
   };
   round.feedback = feedback;
@@ -4251,7 +4512,12 @@ async function advanceQuestion() {
   await persistActiveRound();
   renderQuiz();
   setTimeout(() => {
-    if (state.round === round && !round.feedback) elements.answerInput.focus();
+    if (state.round !== round || round.feedback) return;
+    if (isChoiceQuestion(round.current?.type)) {
+      elements.answerChoices.querySelector("button")?.focus();
+    } else {
+      elements.answerInput.focus();
+    }
   }, 40);
 }
 
@@ -4524,6 +4790,12 @@ function exportCsv() {
     "manualOverride",
     "correctCount",
     "wrongCount",
+    "correctStreak",
+    "wrongStreak",
+    "lastReviewedAt",
+    "nextReviewAt",
+    "reviewIntervalDays",
+    "lastResult",
     "createdAt",
     "updatedAt",
     "synonyms",
@@ -4550,6 +4822,12 @@ function exportCsv() {
         Boolean(word.manualOverride),
         Number(word.correctCount || 0),
         Number(word.wrongCount || 0),
+        Number(word.correctStreak || 0),
+        Number(word.wrongStreak || 0),
+        word.lastReviewedAt || "",
+        word.nextReviewAt || "",
+        Number(word.reviewIntervalDays || 0),
+        word.lastResult || "",
         word.createdAt || "",
         word.updatedAt || "",
         Array.isArray(word.synonyms) ? word.synonyms.join("；") : "",
@@ -4691,7 +4969,19 @@ function normalizeImportedWord(raw) {
     recognizedAt: Number(raw.recognizedAt || raw.updatedAt || now),
     correctCount: Math.max(0, Number(raw.correctCount || 0)),
     wrongCount: Math.max(0, Number(raw.wrongCount || 0)),
+    correctStreak: Math.max(0, Number(raw.correctStreak || 0)),
+    wrongStreak: Math.max(0, Number(raw.wrongStreak || 0)),
     lastReviewedAt: Number(raw.lastReviewedAt || 0) || null,
+    nextReviewAt: Number(raw.nextReviewAt || 0) || null,
+    reviewIntervalDays: Math.max(0, Number(raw.reviewIntervalDays || 0)),
+    lastResult:
+      raw.lastResult === "correct" || raw.lastResult === "wrong"
+        ? raw.lastResult
+        : "",
+    answerHistory: Array.isArray(raw.answerHistory)
+      ? raw.answerHistory.slice(-40)
+      : [],
+    reviewSchemaVersion: 2,
     synonyms: listValue(raw.synonyms ?? raw["近义词"]),
     derivatives: listValue(raw.derivatives ?? raw["衍生词"]),
     example:
@@ -4881,12 +5171,23 @@ async function importFile(file) {
 
 function bindEvents() {
   for (const button of $$(".nav-button")) {
+    if (button.dataset.view) {
+      button.addEventListener("click", () => switchView(button.dataset.view));
+    }
+  }
+  for (const button of $$("#moreNav [data-view]")) {
     button.addEventListener("click", () => switchView(button.dataset.view));
   }
+  elements.profileNavButton.addEventListener("click", () => {
+    elements.accountButton.click();
+  });
   elements.startLearningButton.addEventListener("click", () => {
-    if (!eligibleQuizWords(state.words).length) {
-      switchView("library");
-      elements.singleWord.focus();
+    if (state.round) {
+      switchView("quiz");
+      return;
+    }
+    if (state.memorizeSession) {
+      switchView("memorize");
       return;
     }
     switchView("study");
@@ -5065,9 +5366,9 @@ function bindEvents() {
   });
   elements.updateAppButton.addEventListener("click", applyAppUpdate);
   elements.aiToggle.addEventListener("change", async () => {
-    if (!state.cloud.signedIn) {
+    if (state.aiConfigured !== true) {
       elements.aiToggle.checked = false;
-      toast("请先登录指定账号。", "error");
+      toast(state.aiHealthError || "AI 服务当前不可用。", "error");
       return;
     }
     state.settings.aiEnabled = elements.aiToggle.checked;
@@ -5075,7 +5376,9 @@ function bindEvents() {
     updateAIAccessUI();
     toast(
       state.settings.aiEnabled
-        ? "已开启当前账号的 AI 辅助；密钥仍只保存在服务端。"
+        ? state.cloud.signedIn
+          ? "已开启 AI 辅助；登录失效时会自动刷新令牌。"
+          : "已开启免登录 AI 辅助；本设备有独立每日额度。"
         : "已关闭 AI 辅助，本地录入和共同词库不受影响。"
     );
   });
@@ -5293,9 +5596,9 @@ function bindEvents() {
   elements.memoryAgainButton.addEventListener("click", startMemorizeSession);
   elements.startQuizButton.addEventListener("click", startRegularRound);
   elements.quickStartButton.addEventListener("click", () => {
-    elements.quizMode.value = "mixed";
+    elements.quizMode.value = "choice";
     elements.quizCount.value = "10";
-    state.settings.mode = "mixed";
+    state.settings.mode = "choice";
     state.settings.count = "10";
     saveSettings();
     startRegularRound();
@@ -5305,19 +5608,75 @@ function bindEvents() {
     event.preventDefault();
     await submitCurrentAnswer(false);
   });
+  elements.answerChoices.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-choice-key]");
+    const option = state.round?.current?.options?.find(
+      (item) => item.key === button?.dataset.choiceKey
+    );
+    if (option) submitChoiceAnswer(option);
+  });
+  elements.choiceSkipButton.addEventListener("click", () => submitCurrentAnswer(true));
   elements.skipQuestionButton.addEventListener("click", () => submitCurrentAnswer(true));
   elements.nextQuestionButton.addEventListener("click", advanceQuestion);
+  elements.feedbackDetails.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-feedback-speak]");
+    if (button?.dataset.feedbackSpeak) speakWord(button.dataset.feedbackSpeak);
+  });
   elements.speechRate.addEventListener("input", () => {
     elements.speechRateValue.textContent = Number(elements.speechRate.value).toFixed(2);
   });
   elements.speechRate.addEventListener("change", async () => {
     state.settings.rate = Number(elements.speechRate.value);
+    elements.quizSpeechRate.value = String(state.settings.rate);
     await saveSettings();
   });
+  elements.quizSpeechRate.addEventListener("input", () => {
+    elements.speechRate.value = elements.quizSpeechRate.value;
+    elements.speechRateValue.textContent = Number(elements.quizSpeechRate.value).toFixed(2);
+  });
+  elements.quizSpeechRate.addEventListener("change", async () => {
+    state.settings.rate = Number(elements.quizSpeechRate.value);
+    elements.speechRate.value = String(state.settings.rate);
+    elements.speechRateValue.textContent = Number(state.settings.rate).toFixed(2);
+    applySettingsToForm();
+    await saveSettings();
+  });
+  for (const button of $$("[data-quiz-rate]")) {
+    button.addEventListener("click", async () => {
+      state.settings.rate = Number(button.dataset.quizRate);
+      applySettingsToForm();
+      await saveSettings();
+    });
+  }
   elements.voiceSelect.addEventListener("change", async () => {
     state.settings.voiceURI = elements.voiceSelect.value;
     await saveSettings();
   });
+  for (const [button, locale] of [
+    [elements.voiceUsButton, "en-US"],
+    [elements.voiceUkButton, "en-GB"],
+  ]) {
+    button.addEventListener("click", async () => {
+      const voice =
+        state.speech.voices.find((item) => item.lang.toLowerCase() === locale.toLowerCase()) ||
+        state.speech.voices.find((item) =>
+          item.lang.toLowerCase().startsWith(locale.slice(0, 2).toLowerCase())
+        );
+      if (!voice) {
+        toast(
+          locale === "en-US"
+            ? "设备未提供美式英文语音。"
+            : "设备未提供英式英文语音。",
+          "error"
+        );
+        return;
+      }
+      state.settings.voiceURI = voice.voiceURI;
+      elements.voiceSelect.value = voice.voiceURI;
+      await saveSettings();
+      speakWord("Hello", { quiet: true });
+    });
+  }
   elements.playAudioButton.addEventListener("click", () => {
     const word = currentRoundWord();
     if (word) speakWord(word.word);
@@ -5325,6 +5684,10 @@ function bindEvents() {
   elements.replayAudioButton.addEventListener("click", () => {
     const word = currentRoundWord();
     if (word) speakWord(word.word);
+  });
+  elements.slowReplayButton.addEventListener("click", () => {
+    const word = currentRoundWord();
+    if (word) speakWord(word.word, { rate: 0.6 });
   });
   elements.endRoundButton.addEventListener("click", async () => {
     if (!state.round) return;

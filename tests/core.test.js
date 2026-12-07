@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildChoiceOptions,
   buildRoundQueue,
+  chooseQuestionType,
   formatMeanings,
   judgeAnswer,
   judgeChineseMeaning,
@@ -11,6 +13,7 @@ import {
   parseInputText,
   parseMeaningList,
   nextLearningProgress,
+  nextQuizReview,
   shuffle,
   toWordKey,
 } from "../public/js/core.js";
@@ -199,6 +202,107 @@ test("round queue never repeats a word and respects selected count", () => {
   assert.equal(queue.keys.length, 20);
   assert.equal(new Set(queue.keys).size, 20);
   assert.ok(queue.types.every((type) => ["zh-en", "audio", "en-zh"].includes(type)));
+});
+
+test("choice mode creates four options with one unambiguous answer", () => {
+  const target = {
+    key: "happy",
+    word: "happy",
+    meanings: ["高兴的", "快乐的"],
+    partOfSpeech: "adj.",
+    synonyms: ["glad"],
+    topic: "emotion",
+  };
+  const candidates = [
+    target,
+    {
+      key: "glad",
+      word: "glad",
+      meanings: ["高兴的", "乐意的"],
+      partOfSpeech: "adj.",
+      synonyms: ["happy"],
+      topic: "emotion",
+    },
+    {
+      key: "angry",
+      word: "angry",
+      meanings: ["生气的"],
+      partOfSpeech: "adj.",
+      topic: "emotion",
+    },
+    {
+      key: "quiet",
+      word: "quiet",
+      meanings: ["安静的"],
+      partOfSpeech: "adj.",
+      topic: "emotion",
+    },
+    {
+      key: "happy",
+      word: "happy",
+      meanings: ["高兴的", "快乐的"],
+      partOfSpeech: "adj.",
+      synonyms: ["glad"],
+      topic: "emotion",
+    },
+  ];
+  const chinese = buildChoiceOptions(target, "choice-en-zh", {
+    primaryCandidates: candidates,
+    randomFn: () => 0.42,
+  });
+  assert.ok(chinese.length >= 3);
+  assert.equal(chinese.filter((option) => option.correct).length, 1);
+  assert.equal(
+    chinese.filter((option) =>
+      judgeChineseMeaning(target.meanings, option.label).correct
+    ).length,
+    1,
+  );
+  assert.equal(chooseQuestionType("choice", () => 0.1), "choice-en-zh");
+});
+
+test("quiz review intervals follow wrong and correct streaks", () => {
+  const now = Date.UTC(2026, 11, 7, 12);
+  assert.equal(nextQuizReview(null, false, now).intervalDays, 2);
+  assert.equal(
+    nextQuizReview({ wrongStreak: 1 }, false, now).intervalDays,
+    1
+  );
+  assert.equal(
+    nextQuizReview({ wrongStreak: 2 }, false, now).nextReviewAt,
+    now
+  );
+  assert.equal(nextQuizReview(null, true, now).intervalDays, 1);
+  assert.equal(
+    nextQuizReview({ correctStreak: 1 }, true, now).intervalDays,
+    7
+  );
+  assert.equal(
+    nextQuizReview({ correctStreak: 2 }, true, now).intervalDays,
+    15
+  );
+  assert.equal(
+    nextQuizReview({ correctStreak: 3 }, true, now).intervalDays,
+    30
+  );
+});
+
+test("due and wrong-heavy words are prioritised before future reviews", () => {
+  const now = Date.UTC(2026, 11, 7, 12);
+  const words = [
+    { key: "future", word: "future", meanings: ["未来"], recognized: true, nextReviewAt: now + 86_400_000 },
+    { key: "fresh", word: "fresh", meanings: ["新鲜的"], recognized: true },
+    { key: "due", word: "due", meanings: ["到期的"], recognized: true, nextReviewAt: now - 1, wrongCount: 3 },
+  ];
+  const queue = buildRoundQueue(words, {
+    mode: "choice",
+    count: 3,
+    prioritizeDue: true,
+    now,
+    randomFn: () => 0.5,
+  });
+  assert.equal(queue.keys[0], "due");
+  assert.equal(queue.keys.at(-1), "future");
 });
 
 test("memory ratings update stages and future review dates", () => {

@@ -5265,6 +5265,10 @@ body::before {
   backdrop-filter: blur(16px);
 }
 
+body[data-view="quiz"] .pwa-install-card {
+  display: none;
+}
+
 .pwa-install-card strong,
 .pwa-install-card span {
   display: block;
@@ -7590,4 +7594,314 @@ body[data-theme-style="travel"] .home-progress div {
 body[data-theme-style="stars"] .theme-button,
 body[data-theme-style="stars"] .account-button {
   box-shadow: 0 0 20px rgba(104, 162, 183, 0.18);
+}
+
+/* Navigation and learning UI normalization. New rules live here so older
+   breakpoint overrides cannot make the current mobile layout drift. */
+.more-nav {
+  position: relative;
+}
+
+.more-nav summary {
+  min-height: 40px;
+  padding: 9px 13px;
+  color: var(--theme-title);
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+  background: color-mix(in srgb, var(--theme-card) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 16%, transparent);
+  border-radius: 999px;
+}
+
+.more-nav summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-nav-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  display: grid;
+  min-width: 176px;
+  padding: 8px;
+  background: var(--theme-card);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 16%, transparent);
+  border-radius: 16px;
+  box-shadow: 0 18px 45px rgba(14, 30, 37, 0.24);
+}
+
+.more-nav-menu button {
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--theme-text);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+}
+
+.more-nav-menu button:hover,
+.more-nav-menu button:focus-visible {
+  background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
+}
+
+body[data-view="home"] .main-nav,
+body[data-view="home"] .more-nav {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+#view-home .daily-ritual {
+  display: none;
+}
+
+.classification-group-list {
+  display: grid;
+  gap: 10px;
+}
+
+.classification-group-card {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(88px, 0.34fr);
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 76px;
+  padding: 14px;
+  text-align: left;
+  white-space: normal;
+}
+
+.classification-group-check {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  color: #fff;
+  place-items: center;
+  background: transparent;
+  border: 2px solid color-mix(in srgb, var(--theme-accent) 54%, transparent);
+  border-radius: 7px;
+}
+
+.classification-group-card.is-selected .classification-group-check {
+  background: var(--theme-accent);
+  border-color: var(--theme-accent);
+}
+
+.classification-group-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.classification-group-copy strong {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.classification-group-copy small,
+.classification-group-percent {
+  color: var(--theme-muted);
+  font-size: 14px;
+}
+
+.classification-group-track {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+}
+
+.classification-group-progress {
+  width: 100%;
+}
+
+.answer-choices {
+  display: grid;
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.answer-choice {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 52px;
+  padding: 12px 14px;
+  color: var(--theme-text);
+  font-size: 16px;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--theme-card) 96%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 16%, transparent);
+  border-radius: 14px;
+}
+
+.answer-choice:hover,
+.answer-choice:focus-visible {
+  border-color: var(--theme-accent);
+  outline: 3px solid color-mix(in srgb, var(--theme-accent) 22%, transparent);
+}
+
+.answer-choice-index {
+  color: var(--theme-accent);
+  font-weight: 700;
+}
+
+.answer-choice-state {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.answer-choice.is-correct {
+  border-color: #35795a;
+  background: color-mix(in srgb, #dff3e8 82%, var(--theme-card));
+}
+
+.answer-choice.is-wrong {
+  border-color: #a44742;
+  background: color-mix(in srgb, #f8e3e0 82%, var(--theme-card));
+}
+
+.choice-skip-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.quiz-speed-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.quiz-speed-controls button {
+  min-width: 52px;
+  min-height: 44px;
+}
+
+.quiz-speed-controls input[type="range"] {
+  flex: 1 1 150px;
+  min-width: 120px;
+  accent-color: var(--theme-accent);
+}
+
+.feedback-details {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0;
+  padding: 14px;
+  color: var(--theme-text);
+  background: color-mix(in srgb, var(--theme-card) 92%, #edf2ed);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 12%, transparent);
+  border-radius: 14px;
+}
+
+.feedback-details p {
+  margin: 0;
+  line-height: 1.65;
+}
+
+.feedback-details strong {
+  color: var(--theme-title);
+}
+
+@media (max-width: 820px) {
+  body {
+    font-size: 16px;
+  }
+
+  .site-header {
+    backdrop-filter: none;
+    transform: none;
+    padding-top: env(safe-area-inset-top);
+  }
+
+  .header-inner {
+    position: relative;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 8px;
+    min-height: 58px;
+  }
+
+  .main-nav {
+    position: fixed;
+    top: auto;
+    right: max(10px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    left: max(10px, env(safe-area-inset-left));
+    z-index: 60;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    grid-template-rows: 1fr;
+    grid-row: auto;
+    gap: 2px;
+    width: auto;
+    height: 62px;
+    min-height: 0;
+    max-height: none;
+    padding: 7px;
+    background: rgba(249, 251, 247, 0.97);
+    border: 1px solid rgba(29, 54, 66, 0.16);
+    border-radius: 18px;
+    box-shadow: 0 14px 38px rgba(20, 42, 48, 0.2);
+  }
+
+  .nav-button {
+    min-width: 0;
+    min-height: 48px;
+    padding: 6px 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .more-nav {
+    justify-self: end;
+  }
+
+  .account-button {
+    display: none;
+  }
+
+  .service-state {
+    display: none;
+  }
+
+  .classification-group-card {
+    grid-template-columns: 26px minmax(0, 1fr) 92px;
+    gap: 10px;
+  }
+
+  .quiz-speed-controls button {
+    flex: 1 1 calc(25% - 8px);
+  }
+
+  input,
+  textarea,
+  select,
+  button {
+    font-size: max(16px, 1em);
+  }
+
+  .button,
+  .icon-button,
+  .text-button,
+  .theme-button,
+  select,
+  input {
+    min-height: 44px;
+  }
+
+  .page-shell {
+    padding-bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+
+  .quiz-toolbar {
+    margin-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
 }

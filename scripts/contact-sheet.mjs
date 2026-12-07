@@ -10,15 +10,21 @@ const browser = await chromium.launch({
   executablePath: "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
   headless: true,
 });
-const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+const page = await browser.newPage({ viewport: { width: 1500, height: 1100 } });
+const auditPage = process.env.PHOTO_AUDIT_MOBILE
+  ? "art-source/photo-audit-mobile.html"
+  : "art-source/photo-audit.html";
+const outputPath = process.env.PHOTO_AUDIT_MOBILE
+  ? "test-results/photo-audit-mobile.png"
+  : "test-results/photo-audit.png";
 await page.goto(
   pathToFileURL(
-    path.resolve("art-source/contact.html")
+    path.resolve(auditPage)
   ).href,
   { waitUntil: "networkidle" }
 );
 await page.screenshot({
-  path: "test-results/art-contact.png",
+  path: outputPath,
   fullPage: true,
 });
 await browser.close();

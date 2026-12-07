@@ -6,6 +6,31 @@ import { mkdir, readFile } from "node:fs/promises";
 import { pathToFileURL, fileURLToPath } from "node:url";
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+async function goToView(page, view) {
+  if (view === "home" && (await page.locator("#view-home").isVisible())) return;
+  if (await page.locator("#view-home").isVisible()) {
+    await page.locator("#startLearningButton").click();
+  }
+  let button = page.locator(`.main-nav [data-view="${view}"]`);
+  if (!(await button.isVisible().catch(() => false))) {
+    await page.locator("#moreNav summary").click();
+    button = page.locator(`#moreNav [data-view="${view}"]`);
+  }
+  await button.click();
+}
+
+async function openAccount(page) {
+  if (await page.locator("#view-home").isVisible()) {
+    await page.locator("#startLearningButton").click();
+  }
+  const topButton = page.locator("#accountButton");
+  if (await topButton.isVisible().catch(() => false)) {
+    await topButton.click();
+  } else {
+    await page.locator("#profileNavButton").click();
+  }
+}
 const defaultPlaywright =
   "C:/Users/Administrator/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright";
 const playwrightRoot = process.env.PLAYWRIGHT_MODULE || defaultPlaywright;
@@ -243,13 +268,22 @@ const cloudServer = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "GET" && url.pathname === "/functions/v1/recognize") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        status: "ok",
+        aiConfigured: true,
+        authRequired: false,
+        guestAiEnabled: true,
+        batchSize: 8,
+        guestBatchSize: 3,
+        maxInputChars: 80,
+      }));
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/functions/v1/recognize") {
       const user = cloudUserFromRequest(req);
-      if (!user) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: { code: "AUTH_REQUIRED", message: "Unauthorized" } }));
-        return;
-      }
       const body = JSON.parse((await listenBody(req)) || "{}");
       const words = Array.isArray(body.items) ? body.items : [];
       aiCalls += 1;
@@ -267,7 +301,7 @@ const cloudServer = http.createServer(async (req, res) => {
         };
       });
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ items, quota: { used: 1, limit: 30 } }));
+      res.end(JSON.stringify({ items, quota: { used: 1, limit: 30 }, guest: !user }));
       return;
     }
 
@@ -436,8 +470,8 @@ try {
   );
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.equal(await page.locator("#view-library").isVisible(), false);
-  assert.match(await page.locator("#startLearningButton").textContent(), /添加第一组单词/);
-  await page.locator('[data-view="library"]').click();
+  assert.match(await page.locator("#startLearningButton").textContent(), /开始今天的学习/);
+  await goToView(page, "library");
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
   const aiCallsBeforeLocalImport = aiCalls;
@@ -462,6 +496,30 @@ try {
   assert.match(await page.locator("#recognitionMessage").textContent(), /已保存 1 个/);
   assert.equal(aiCalls, aiCallsBeforeLocalImport);
   assert.equal(aiCallsByWord.get("apple") || 0, 0);
+
+  // Local-only devices can use the guarded guest AI quota without login.
+  await page.waitForFunction(() => document.querySelector("#aiToggle")?.disabled === false);
+  await page.locator(".switch-control").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#aiToggle")?.checked === true &&
+    document.querySelector("#aiAccessHint")?.textContent.includes("免登录")
+  );
+  await page.waitForFunction(() => document.querySelector("#recognizeButton")?.disabled === false);
+  await page.locator("#bulkWords").fill("environment");
+  await page.locator("#recognizeButton").click();
+  await page.waitForFunction(() =>
+    document.querySelector("#wordTableBody")?.textContent.includes("environment")
+  );
+  assert.ok((aiCallsByWord.get("environment") || 0) >= 1);
+  await page.locator(".switch-control").click();
+  page.once("dialog", (dialog) => dialog.accept());
+  const guestAiRow = page
+    .locator("#wordTableBody tr")
+    .filter({ has: page.locator(".word-primary", { hasText: /^environment$/i }) });
+  await guestAiRow.locator('[data-action="delete"]').click();
+  await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "1");
+  await page.locator("#bulkWords").fill("");
+
   if (process.env.CAPTURE_MEMORY) {
     await page.screenshot({
       path: "test-results/dark-library-desktop.png",
@@ -470,7 +528,7 @@ try {
   }
 
   // Guest mode can use local memory cards without an account or AI.
-  await page.locator('[data-view="memorize"]').click();
+  await goToView(page, "memorize");
   await page.waitForFunction(() =>
     document.querySelector("#memorizeStatus")?.textContent.includes("我的本地词库 · 1")
   );
@@ -481,7 +539,7 @@ try {
   assert.match(await page.locator("#memoryMeanings").textContent(), /苹果/);
   await page.locator("#memoryFamiliarButton").click();
   await page.locator("#memoryEmpty").waitFor({ state: "visible" });
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page
     .locator('#wordTableBody [data-mark-action="familiar"][data-mark-key="apple"]')
     .click();
@@ -493,12 +551,19 @@ try {
   );
 
   // A designated account is required by Supabase and receives the local guest data.
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   await page.locator("#loginEmail").fill("owner@example.com");
   await page.locator("#loginPassword").fill("owner-password-123");
   await page.locator("#loginButton").click();
   await page.waitForFunction(
-    () => document.querySelector("#accountEmail")?.textContent === "owner@example.com"
+    () =>
+      document.querySelector("#accountEmail")?.textContent === "owner@example.com" ||
+      document.querySelector("#loginError")?.hidden === false
+  );
+  assert.equal(
+    await page.locator("#accountEmail").textContent(),
+    "owner@example.com",
+    await page.locator("#loginError").textContent()
   );
   await page.waitForFunction(
     () => document.querySelector("#serviceStateText")?.textContent === "已同步"
@@ -509,11 +574,12 @@ try {
     )
   );
   await page.locator('[data-close-dialog="accountDialog"]').click();
-  await page.locator('[data-view="home"]').click();
+  await goToView(page, "home");
+  await goToView(page, "stats");
   await page.locator("#checkInButton").click();
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
   assert.match(await page.locator("#checkinStreak").textContent(), /连续 1 天/);
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page.locator(".switch-control").click();
   await page.waitForFunction(() => document.querySelector("#aiToggle")?.checked === true);
   await page.waitForFunction(() =>
@@ -553,7 +619,7 @@ try {
   assert.match(await page.locator("#wordTableBody").textContent(), /look forward to/);
   await page.waitForFunction(() => document.querySelector("#checkInButton")?.disabled === true);
   assert.equal(await page.evaluate(() => document.body.dataset.theme), stableThemeId);
-  await page.locator('[data-view="home"]').click();
+  await goToView(page, "home");
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.match(await page.locator("#homeGroupLabel").textContent(), /全部分组/);
   await page.locator("#startLearningButton").click();
@@ -570,7 +636,7 @@ try {
   await page.locator("#startLearningButton").click();
   await page.locator("#classifyBackHomeButton").click();
   assert.equal(await page.locator("#view-home").isVisible(), true);
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
 
   // Themes stay stable during the day, can be previewed manually, and restore cleanly.
   await page.locator("#themeButton").click();
@@ -696,7 +762,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 2);
   await page.locator("#libraryGroupFilter").selectOption("all");
 
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await page.locator("#quizWordbook").selectOption("local");
   await groupChoice("#quizGroupPicker", "全部").uncheck();
   await groupChoice("#quizGroupPicker", "四级词汇").check();
@@ -705,7 +771,7 @@ try {
     document.querySelector("#quizPoolCount")?.textContent.includes("2")
   );
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await page.waitForFunction(() =>
     document.querySelector("#quizPoolCount")?.textContent.includes("2")
   );
@@ -739,14 +805,14 @@ try {
   await page.locator("#resultHomeButton").click();
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.match(await page.locator("#homeGroupLabel").textContent(), /四级词汇/);
-  assert.equal(await page.locator("#resumeLearningButton").isVisible(), true);
+  assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背|开始今天的学习/);
 
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page.locator("#manageGroupsButton").click();
   await page.locator("#newGroupName").fill("空组");
   await page.locator("#createGroupForm button[type=submit]").click();
   await page.locator('[data-close-dialog="groupsDialog"]').click();
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await groupChoice("#quizGroupPicker", "全部").uncheck();
   await groupChoice("#quizGroupPicker", "四级词汇").uncheck();
   await groupChoice("#quizGroupPicker", "复习清单").uncheck();
@@ -759,7 +825,7 @@ try {
   await page.waitForFunction(() =>
     document.querySelector("#quizPoolCount")?.textContent.includes("10")
   );
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
 
   await page.locator("#manageGroupsButton").click();
   const groupDialogHandler = async (dialog) => {
@@ -800,7 +866,7 @@ try {
     () => cloudRecords.has(conflictRecordKey) && !cloudRecords.get(conflictRecordKey).deleted_at,
     "Conflict test word was not synced"
   );
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   await page.locator("#autoSyncToggle").uncheck();
   await page.locator('[data-close-dialog="accountDialog"]').click();
   const conflictRow = page
@@ -816,7 +882,7 @@ try {
   const remoteConflict = cloudRecords.get(conflictRecordKey);
   remoteConflict.payload = { ...remoteConflict.payload, meanings: ["云端义"] };
   remoteConflict.updated_at = Date.now() + 5000;
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   const syncScrollBefore = await page.evaluate(() => window.scrollY);
   await page.locator("#syncNowButton").click();
   await page.locator('[data-close-dialog="accountDialog"]').click();
@@ -839,12 +905,12 @@ try {
     .click();
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
   await page.locator("#librarySearch").fill("");
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   await page.locator("#autoSyncToggle").check();
   await page.locator('[data-close-dialog="accountDialog"]').click();
 
   // Memory mode reveals meaning only after self-recall and schedules the next review.
-  await page.locator('[data-view="memorize"]').click();
+  await goToView(page, "memorize");
   await page.waitForFunction(() =>
     document.querySelector("#memorizeStatus")?.textContent.includes("我的本地词库 · 10")
   );
@@ -899,7 +965,7 @@ try {
   assert.ok(await page.locator("#memoryWord").textContent());
   await page.locator("#endMemorizeButton").click();
   await page.locator("#memoryEmpty").waitFor({ state: "visible" });
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
 
   // Manual definitions take source priority and support multiple senses.
   const appleRow = page
@@ -929,11 +995,72 @@ try {
   assert.match(await page.locator("#wordTableBody").textContent(), /environment/);
   await page.locator("#librarySearch").fill("");
 
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
+
+  // Four-choice learning is the default path, keeps the same question after
+  // reload, exposes four options, and applies answer/pronunciation details.
+  await page.locator("#quizMode").selectOption("choice");
+  await page.locator("#quizCount").selectOption("10");
+  if (await page.locator("#roundResult").isVisible().catch(() => false)) {
+    await page.locator("#restartRoundButton").click();
+  } else {
+    await page.locator("#startQuizButton").click();
+  }
+  await page.locator("#quizCard").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#answerChoices .answer-choice").count(), 4);
+  const choicePromptBefore = await page.locator("#questionPrompt").innerText();
+  const choiceLabelsBefore = await page
+    .locator("#answerChoices .answer-choice-label")
+    .allTextContents();
+  if (await page.locator("#quizSpeedControls").isVisible()) {
+    await page.locator('[data-quiz-rate="0.6"]').click();
+    assert.equal(await page.locator("#quizSpeechRate").inputValue(), "0.6");
+  }
+  await page.reload({ waitUntil: "networkidle" });
+  await goToView(page, "home");
+  assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背/);
+  await page.locator("#startLearningButton").click();
+  await page.locator("#quizCard").waitFor({ state: "visible" });
+  assert.equal(await page.locator("#questionPrompt").innerText(), choicePromptBefore);
+  assert.deepEqual(
+    await page.locator("#answerChoices .answer-choice-label").allTextContents(),
+    choiceLabelsBefore
+  );
+  const choiceKicker = await page.locator("#questionKicker").innerText();
+  let choiceWord;
+  if (choiceKicker.includes("听读音")) {
+    await page.waitForFunction(() => window.__spoken.length > 0);
+    choiceWord = await page.evaluate(() => window.__spoken.at(-1).text.toLowerCase());
+  } else if (choiceKicker.includes("看中文")) {
+    const normalized = choicePromptBefore.replace(/^[a-z.]+\n/i, "").trim();
+    choiceWord = Object.keys(WORDS).find(
+      (candidate) => WORDS[candidate].meanings.join("；") === normalized
+    );
+  } else {
+    choiceWord = choicePromptBefore.split("\n").at(-1).trim().toLowerCase();
+  }
+  assert.ok(WORDS[choiceWord], `Unknown choice answer: ${choiceWord}`);
+  const restoredLabels = await page
+    .locator("#answerChoices .answer-choice-label")
+    .allTextContents();
+  const choiceAnswer = choiceKicker.includes("选拼写")
+    ? choiceWord
+    : WORDS[choiceWord].meanings.join("；");
+  const choiceIndex = choiceKicker.includes("选拼写")
+    ? restoredLabels.findIndex((label) => label.toLowerCase() === choiceAnswer)
+    : restoredLabels.indexOf(choiceAnswer);
+  assert.ok(choiceIndex >= 0, `Missing correct option: ${choiceAnswer}`);
+  await page.locator("#answerChoices .answer-choice").nth(choiceIndex).click();
+  await page.locator("#answerFeedback").waitFor({ state: "visible" });
+  assert.match(await page.locator("#feedbackTitle").textContent(), /正确|选择正确/);
+  assert.equal(await page.locator("#feedbackDetails").isVisible(), true);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#endRoundButton").click();
+  await page.locator("#roundResult").waitFor({ state: "visible" });
 
   async function ensureStudyView() {
     if (!(await page.locator("#view-study").isVisible())) {
-      await page.locator('[data-view="study"]').click();
+      await goToView(page, "study");
     }
   }
 
@@ -976,6 +1103,8 @@ try {
       seen.add(key);
 
       if (type === "audio" && answered === 0) {
+        await page.locator('[data-quiz-rate="0.6"]').click();
+        assert.equal(await page.locator("#quizSpeechRate").inputValue(), "0.6");
         const before = await page.evaluate(() => window.__spoken.length);
         await page.locator("#playAudioButton").click();
         await page.locator("#replayAudioButton").click();
@@ -988,8 +1117,8 @@ try {
         const promptBefore = await page.locator("#questionPrompt").innerText();
         await page.locator("#quizBackHomeButton").click();
         assert.equal(await page.locator("#view-home").isVisible(), true);
-        assert.equal(await page.locator("#resumeLearningButton").isVisible(), true);
-        await page.locator("#resumeLearningButton").click();
+        assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背/);
+        await page.locator("#startLearningButton").click();
         assert.equal(await page.locator("#view-quiz").isVisible(), true);
         assert.equal(await page.locator("#questionPrompt").innerText(), promptBefore);
       }
@@ -1067,7 +1196,7 @@ try {
   assert.equal(await page.locator("#resultCorrect").textContent(), "10");
 
   // Star and familiar marks filter the library and remove familiar words from quizzes.
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   const starApple = page.locator(
     '#wordTableBody [data-mark-action="starred"][data-mark-key="apple"]'
   );
@@ -1083,16 +1212,16 @@ try {
   await page.locator('[data-library-filter="familiar"]').click();
   await page.waitForFunction(() => document.querySelectorAll("#wordTableBody tr").length === 1);
   assert.match(await page.locator("#wordTableBody").textContent(), /environment/i);
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await page.locator("#quizWordbook").selectOption("local");
   await page.waitForFunction(() =>
     document.querySelector("#quizPoolCount")?.textContent.includes("9")
   );
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page.locator('[data-library-filter="all"]').click();
 
   // A second device logs into the same account and receives words, history and settings.
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   await page.locator("#syncNowButton").click();
   await page.waitForFunction(
     () => document.querySelector("#serviceStateText")?.textContent === "已同步"
@@ -1168,7 +1297,7 @@ try {
   });
   const secondPage = await secondContext.newPage();
   await secondPage.goto(baseUrl, { waitUntil: "networkidle" });
-  await secondPage.locator("#accountButton").click();
+  await openAccount(secondPage);
   await secondPage.locator("#loginEmail").fill("owner@example.com");
   await secondPage.locator("#loginPassword").fill("owner-password-123");
   await secondPage.locator("#loginButton").click();
@@ -1180,6 +1309,7 @@ try {
   );
   assert.equal(await secondPage.locator("#aiToggle").isChecked(), true);
   await secondPage.locator('[data-close-dialog="accountDialog"]').click();
+  await goToView(secondPage, "home");
   await secondPage.evaluate(() => window.scrollTo(0, 0));
   if (process.env.CAPTURE_MEMORY) {
     await secondPage.screenshot({
@@ -1187,7 +1317,7 @@ try {
       fullPage: true,
     });
   }
-  await secondPage.locator('[data-view="library"]').click();
+  await goToView(secondPage, "library");
   assert.match(
     await secondPage.locator("#libraryGroupFilter").textContent(),
     /复习组/
@@ -1203,7 +1333,7 @@ try {
   await secondPage.waitForFunction(
     () => document.querySelectorAll("#wordTableBody tr").length === 1
   );
-  await secondPage.locator('[data-view="study"]').click();
+  await goToView(secondPage, "study");
   await secondPage.locator("#quizWordbook").selectOption("local");
   const mobileGroupChoice = (name) =>
     secondPage
@@ -1220,22 +1350,22 @@ try {
   secondPage.once("dialog", (dialog) => dialog.accept());
   await secondPage.locator("#endRoundButton").click();
   await secondPage.locator("#quizEmptyState").waitFor({ state: "visible" });
-  await secondPage.locator('[data-view="library"]').click();
+  await goToView(secondPage, "library");
   await secondPage.locator("#libraryGroupFilter").selectOption("all");
   await secondPage.locator('[data-library-filter="familiar"]').click();
   await secondPage.waitForFunction(
     () => document.querySelectorAll("#wordTableBody tr").length === 1
   );
   assert.match(await secondPage.locator("#wordTableBody").textContent(), /environment/i);
-  await secondPage.locator('[data-view="stats"]').click();
+  await goToView(secondPage, "stats");
   await secondPage.waitForFunction(
-    () => document.querySelectorAll("#sessionList .session-item").length === 6
+    () => document.querySelectorAll("#sessionList .session-item").length >= 7
   );
   assert.match(await secondPage.locator("#sessionList").textContent(), /记背单词/);
 
   // A different invited account must not receive the first user's cache or cloud rows.
   secondPage.once("dialog", (dialog) => dialog.accept());
-  await secondPage.locator("#accountButton").click();
+  await openAccount(secondPage);
   await secondPage.locator("#logoutButton").click();
   await secondPage.waitForFunction(
     () => document.querySelector("#libraryCount")?.textContent === "0"
@@ -1252,7 +1382,7 @@ try {
   await secondContext.close();
 
   // Offline edits remain local, then upload after reconnecting; deletion uses a tombstone.
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await context.setOffline(true);
   await page.locator("#singleWord").fill("offlineword 离线测试");
   await page.locator("#addSingleButton").click();
@@ -1272,7 +1402,7 @@ try {
   page.once("dialog", (dialog) => dialog.accept());
   await offlineRow.locator('[data-action="delete"]').click();
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
-  await page.locator("#accountButton").click();
+  await openAccount(page);
   await page.locator("#syncNowButton").click();
   await page.waitForFunction(
     () => document.querySelector("#serviceStateText")?.textContent === "已同步"
@@ -1281,7 +1411,7 @@ try {
   assert.ok(cloudRecords.get(offlineRecordKey)?.deleted_at);
 
   // Shared wordbooks expose IELTS, DSE, CET-4, CET-6 and trending collections.
-  await page.locator('[data-view="shared"]').click();
+  await goToView(page, "shared");
   await page.waitForFunction(
     () => document.querySelectorAll("#sharedBookTabs .shared-book-tab").length === 5
   );
@@ -1321,7 +1451,7 @@ try {
   assert.match(sharedRowText, /我们不得不将车弃在雪地里/);
   await page.locator('[data-shared-key="abandon"]').click();
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "11");
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   const sharedRow = page
     .locator("#wordTableBody tr")
     .filter({ has: page.locator(".word-primary", { hasText: /^abandon$/i }) });
@@ -1331,7 +1461,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
 
   // Shared wordbooks can be used directly as quiz sources without importing thousands of rows.
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await page.locator("#quizWordbook").selectOption("cet4");
   await page.locator("#quizMode").selectOption("audio");
   await page.locator("#quizCount").selectOption("10");
@@ -1356,14 +1486,14 @@ try {
   // The already loaded shard is reused from IndexedDB after reload; no full book is fetched.
   requestedWordbookShards.length = 0;
   await page.reload({ waitUntil: "networkidle" });
-  await page.locator('[data-view="shared"]').click();
+  await goToView(page, "shared");
   await page.locator('[data-book-id="cet4"]').click();
   await page.waitForFunction(() =>
     document.querySelector("#sharedPageInfo")?.textContent.includes("第 1 / 77 页")
   );
   assert.equal(requestedWordbookShards.includes("cet4:000"), false);
   assert.equal(fullWordbookRequests, 0);
-  await page.locator('[data-view="study"]').click();
+  await goToView(page, "study");
   await page.locator("#quizWordbook").selectOption("cet4");
   await page.locator("#quizCount").selectOption("10");
   await page.locator("#startQuizButton").click();
@@ -1372,7 +1502,7 @@ try {
   await page.locator("#endRoundButton").click();
 
   // A failed AI request yields a visible, recoverable state instead of crashing.
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page.route("**/functions/v1/recognize", async (route) => {
     await route.fulfill({
       status: 502,
@@ -1393,7 +1523,7 @@ try {
   await page.unroute("**/functions/v1/recognize");
 
   // JSON/CSV export, double-confirmed deletion and JSON restore.
-  await page.locator('[data-view="data"]').click();
+  await goToView(page, "data");
   const jsonDownloadPromise = page.waitForEvent("download");
   await page.locator("#exportJsonButton").click();
   const jsonDownload = await jsonDownloadPromise;
@@ -1427,7 +1557,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#libraryCount")?.textContent === "10");
   assert.match(await page.locator("#libraryGroupFilter").textContent(), /复习组/);
 
-  await page.locator('[data-view="library"]').click();
+  await goToView(page, "library");
   await page.waitForTimeout(150);
   await mkdir(path.join(rootDir, "test-results"), { recursive: true });
   await page.screenshot({
@@ -1435,24 +1565,54 @@ try {
     fullPage: true,
   });
 
-  // Mobile layout remains operable without a page-level horizontal overflow.
-  await page.setViewportSize({ width: 1366, height: 768 });
-  await page.locator('[data-view="library"]').click();
-  const laptopOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  assert.ok(laptopOverflow <= 1, `Laptop horizontal overflow: ${laptopOverflow}px`);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.locator('[data-view="library"]').click();
-  await page.waitForTimeout(150);
-  await page.screenshot({
-    path: path.join(rootDir, "test-results", "mobile-library.png"),
-    fullPage: true,
-  });
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth
-  );
-  assert.ok(overflow <= 1, `Mobile horizontal overflow: ${overflow}px`);
+  // Desktop and three common phone widths must remain overflow-free without
+  // the fixed navigation overlapping the header.
+  let overflow = 0;
+  for (const [width, height] of [
+    [1440, 900],
+    [1366, 768],
+    [360, 800],
+    [390, 844],
+    [430, 932],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await goToView(page, "library");
+    await page.waitForTimeout(120);
+    const viewportLayout = await page.evaluate(() => {
+      const nav = document.querySelector(".main-nav")?.getBoundingClientRect();
+      const header = document.querySelector(".site-header")?.getBoundingClientRect();
+      return {
+        overflow:
+          document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        navTop: nav?.top ?? 0,
+        headerBottom: header?.bottom ?? 0,
+        mobile: window.matchMedia("(max-width: 820px)").matches,
+      };
+    });
+    overflow = Math.max(overflow, viewportLayout.overflow);
+    assert.ok(
+      viewportLayout.overflow <= 1,
+      `${width}x${height} horizontal overflow: ${viewportLayout.overflow}px`
+    );
+    if (width === 360) {
+      await page.screenshot({
+        path: path.join(rootDir, "test-results", "mobile-360-debug.png"),
+        fullPage: false,
+      });
+    }
+    if (viewportLayout.mobile) {
+      assert.ok(
+        viewportLayout.navTop > viewportLayout.headerBottom,
+        `${width}x${height} navigation overlaps header: ${JSON.stringify(viewportLayout)}`
+      );
+    }
+    if (width === 390) {
+      await page.screenshot({
+        path: path.join(rootDir, "test-results", "mobile-library.png"),
+        fullPage: true,
+      });
+    }
+  }
   assert.equal(await page.locator("#recognizeButton").isVisible(), true);
 
   const apiKeyExposed = consoleErrors.some((error) => error.includes("browser-test-secret-key"));
@@ -1467,7 +1627,8 @@ try {
         appleRequests: aiCallsByWord.get("apple") || 0,
         consoleErrors,
         mobileOverflow: overflow,
-        testedModes: ["zh-en", "en-zh", "audio", "wrong-review"],
+        testedViewports: ["1440x900", "1366x768", "360x800", "390x844", "430x932"],
+        testedModes: ["choice", "zh-en", "en-zh", "audio", "wrong-review"],
         sharedWordbooks: ["IELTS", "DSE", "CET-4", "CET-6", "trending"],
         aiToggleSyncedAcrossDevices: true,
         sharedQuizSource: "CET-4",

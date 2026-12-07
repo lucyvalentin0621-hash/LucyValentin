@@ -44,13 +44,21 @@ try {
   if (process.env.VIEWPORT_SCREENSHOT_PATH) {
     await page.screenshot({ path: process.env.VIEWPORT_SCREENSHOT_PATH });
   }
-  await page.locator('[data-view="shared"]').click();
+  await page.locator("#startLearningButton").click();
+  await page.locator("#moreNav summary").click();
+  await page.locator('#moreNav [data-view="shared"]').click();
   const books = await page.locator(".shared-book-tab").allTextContents();
   if (process.env.SCREENSHOT_PATH) {
     await page.screenshot({ path: process.env.SCREENSHOT_PATH, fullPage: true });
   }
   if (process.env.SECOND_VIEW) {
-    await page.locator(`[data-view="${process.env.SECOND_VIEW}"]`).click();
+    const direct = page.locator(`.main-nav [data-view="${process.env.SECOND_VIEW}"]`);
+    if (await direct.isVisible().catch(() => false)) {
+      await direct.click();
+    } else {
+      await page.locator("#moreNav summary").click();
+      await page.locator(`#moreNav [data-view="${process.env.SECOND_VIEW}"]`).click();
+    }
     await page.waitForTimeout(450);
     if (process.env.SECOND_SCREENSHOT_PATH) {
       await page.screenshot({
@@ -61,11 +69,14 @@ try {
   }
   const aiDisabledBeforeLogin = await page.locator("#aiToggle").isDisabled();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
-  const accountBox = await page.locator("#accountButton").boundingBox();
+  const accountButton = await page.locator("#accountButton").isVisible()
+    ? page.locator("#accountButton")
+    : page.locator("#profileNavButton");
+  const accountBox = await accountButton.boundingBox();
   const navBox = await page.locator(".main-nav").boundingBox();
   let loginEnabled = true;
   if (process.env.SKIP_LOGIN !== "1") {
-    await page.locator("#accountButton").click();
+    await accountButton.click();
     loginEnabled = !(await page.locator("#loginButton").isDisabled());
   }
   const scripts = await page.evaluate(() =>

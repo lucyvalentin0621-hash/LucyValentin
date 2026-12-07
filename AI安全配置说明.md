@@ -1,15 +1,16 @@
 # AI 安全接入配置
 
-网页中的 AI 是可选项。默认关闭；用户登录后可以自行开启或关闭。AI 密钥不会进入 HTML、浏览器 JavaScript、cloud-config.js 或导出备份，而是保存在 Supabase Edge Function 的服务端密钥中。
+网页中的 AI 是可选项。默认关闭；本地用户和登录用户都可以自行开启或关闭。AI 密钥不会进入 HTML、浏览器 JavaScript、cloud-config.js 或导出备份，而是保存在 Supabase Edge Function 的服务端密钥中。
 
 安全边界：
 
-- 只允许已登录的指定 Supabase 账号调用。
-- Edge Function 默认验证用户 JWT。
+- 登录用户的令牌无效时会返回明确的登录失效状态，前端会先自动刷新令牌。
+- 未登录设备可通过 `ALLOW_GUEST_AI` 使用小额度，并由来源白名单、设备标识和每日词数限制保护。
+- Edge Function 在前端使用 `verify_jwt = false` 启动，以便返回公开健康检查和处理免登录额度；函数内部仍会严格验证携带的 JWT。
 - `AI_ALLOWED_EMAILS` 可进一步把 AI 权限限制到明确邮箱。
 - 每个用户按天记录使用额度，默认每天最多 30 次函数请求。
 - 服务端密钥不会返回给浏览器，页面日志也不记录密钥。
-- `APP_ORIGIN` 限制允许调用函数的网站来源。
+- `APP_ORIGIN` / `APP_ALLOWED_ORIGINS` 限制允许调用函数的网站来源。
 - 关闭网页 AI 开关后，页面不会发送 AI 请求。
 
 ## 一、运行 AI 额度 SQL
@@ -38,7 +39,7 @@ recognize
 5. 使用任意模板创建。
 6. 删除模板代码，把 `supabase/functions/recognize/index.ts` 的全部内容粘贴进去。
 7. 点击 `Deploy function`。
-8. 保持 JWT 验证开启，不要关闭 `Verify JWT`。
+8. 关闭平台级 `Verify JWT`。这样公开健康检查和免登录额度才能工作，函数内部仍会验证登录用户携带的 JWT。
 
 部署后的地址应为：
 
@@ -71,10 +72,17 @@ AI_ALLOWED_EMAILS=your@email.com,another@email.com
 ### 网站来源
 
 ```text
-APP_ORIGIN=https://autumn-sun-bde0.lucyvalentin0621.workers.dev
+APP_ALLOWED_ORIGINS=https://lucyvalentin0621-hash.github.io
 ```
 
-如果以后绑定自己的域名，需要把这里改为新的 HTTPS 域名。
+GitHub Pages 和旧的 Netlify 地址已经内置。如果以后绑定自己的域名，再把这个变量改为新的 HTTPS 域名；不要使用 `*`。
+
+```text
+ALLOW_GUEST_AI=true
+GUEST_AI_DAILY_WORD_LIMIT=40
+```
+
+不需要免登录额度时把 `ALLOW_GUEST_AI` 改为 `false`。
 
 ### 每日额度
 
@@ -92,7 +100,7 @@ AI_TIMEOUT_MS=25000
 
 ## 四、网页使用
 
-1. 登录指定账号。
+1. 可以直接使用，也可以登录指定账号。
 2. 在“中英文批量录入”区域打开 `AI 辅助释义` 开关。
 3. 在输入框中只填写纯英文：
 
@@ -112,6 +120,10 @@ take off
 
 Edge Function 名称不是 `recognize`，或者还没有部署。
 
+### 健康检查返回 405
+
+线上仍是只允许 POST 的旧函数版本。重新部署 `supabase/functions/recognize/index.ts`；健康检查地址是同一个 `/functions/v1/recognize` 的 GET 请求。
+
 ### 提示 AI 未配置
 
 检查 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 是否都已保存到 Edge Function Secrets。
@@ -126,7 +138,7 @@ Edge Function 名称不是 `recognize`，或者还没有部署。
 
 ### 提示网站来源不允许
 
-检查 `APP_ORIGIN` 是否与浏览器地址栏中的 HTTPS 域名完全一致，不要包含末尾斜杠或路径。
+检查 `APP_ALLOWED_ORIGINS` 是否包含浏览器地址栏中的 HTTPS 域名。GitHub Pages 应包含 `https://lucyvalentin0621-hash.github.io`，不要包含路径或使用通配符。
 
 ### 额度用完
 
