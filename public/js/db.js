@@ -149,7 +149,11 @@ export async function deleteAllWords({ silent = false } = {}) {
   return keys;
 }
 
-export async function updateWordAfterAnswer(key, isCorrect, { silent = false } = {}) {
+export async function updateWordAfterAnswer(
+  key,
+  isCorrect,
+  { silent = false, reinforcement = null } = {}
+) {
   const db = await openDatabase();
   const transaction = db.transaction(WORDS, "readwrite");
   const store = transaction.objectStore(WORDS);
@@ -172,9 +176,36 @@ export async function updateWordAfterAnswer(key, isCorrect, { silent = false } =
     word.correctStreak = schedule.correctStreak;
     word.wrongStreak = schedule.wrongStreak;
     word.lastReviewedAt = now;
+    word.lastAnsweredAt = now;
     word.lastResult = isCorrect ? "correct" : "wrong";
     word.nextReviewAt = schedule.nextReviewAt;
     word.reviewIntervalDays = schedule.intervalDays;
+    word.errorCount = word.wrongCount;
+    word.consecutiveErrors = word.wrongStreak;
+    word.sessionErrorCount = isCorrect
+      ? 0
+      : Number(word.sessionErrorCount || 0) + 1;
+    word.reinforcementCorrectStreak = isCorrect
+      ? Number(word.reinforcementCorrectStreak || 0) + 1
+      : 0;
+    if (reinforcement) {
+      word.sessionErrorCount = Math.max(
+        0,
+        Number(reinforcement.sessionErrorCount || 0)
+      );
+      word.consecutiveErrors = Math.max(
+        0,
+        Number(reinforcement.consecutiveErrors || 0)
+      );
+      word.reinforcementCorrectStreak = Math.max(
+        0,
+        Number(reinforcement.reinforcementCorrectStreak || 0)
+      );
+      word.repeatWrongOptionCount = Math.max(
+        0,
+        Number(reinforcement.repeatWrongOptionCount || 0)
+      );
+    }
     word.answerHistory = [
       ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
       { correct: Boolean(isCorrect), answeredAt: now, previousState },
@@ -229,11 +260,18 @@ export async function updateWordAfterReview(key, rating, { silent = false } = {}
       word.lastResult = "wrong";
     }
     word.lastReviewedAt = now;
+    word.lastAnsweredAt = now;
     word.answerHistory = [
       ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
       { reviewRating: normalizedRating, answeredAt: now, previousState },
     ].slice(-40);
     word.updatedAt = now;
+    word.errorCount = Number(word.wrongCount || 0);
+    word.consecutiveErrors = Number(word.wrongStreak || 0);
+    word.reinforcementCorrectStreak =
+      normalizedRating === 2
+        ? Number(word.reinforcementCorrectStreak || 0) + 1
+        : 0;
     store.put(word);
   }
   await transactionDone(transaction);

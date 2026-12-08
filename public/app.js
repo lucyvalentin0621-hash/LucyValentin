@@ -48,7 +48,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const DEFAULT_SETTINGS = {
   mode: "choice",
   count: "10",
-  studyPhase: "new",
+  studyPhase: "learn",
   memorizeWordbook: "local",
   memorizeCount: "10",
   quizGroupIds: ["all"],
@@ -219,7 +219,9 @@ const elements = {
   homeLearnCard: $("#homeLearnCard"),
   homeReviewCard: $("#homeReviewCard"),
   homeLearnCount: $("#homeLearnCount"),
+  homeLearnDetail: $("#homeLearnDetail"),
   homeReviewCount: $("#homeReviewCount"),
+  homeReviewDetail: $("#homeReviewDetail"),
   homeStreak: $("#homeStreak"),
   startLearningButton: $("#startLearningButton"),
   chooseGroupButton: $("#chooseGroupButton"),
@@ -274,9 +276,13 @@ const elements = {
   startQuizButton: $("#startQuizButton"),
   quickStartButton: $("#quickStartButton"),
   quizPoolCount: $("#quizPoolCount"),
+  learningSummary: $("#learningSummary"),
+  learnNewCount: $("#learnNewCount"),
+  learnReinforcementCount: $("#learnReinforcementCount"),
+  learnQueueTotal: $("#learnQueueTotal"),
+  learnMasteredCount: $("#learnMasteredCount"),
   quizScopeSection: $("#quizScopeSection"),
   quizGroupPicker: $("#quizGroupPicker"),
-  classifyWrongButton: $("#classifyWrongButton"),
   classifyScopeLabel: $("#classifyScopeLabel"),
   classificationGroupList: $("#classificationGroupList"),
   classifyBackHomeButton: $("#classifyBackHomeButton"),
@@ -377,6 +383,7 @@ const elements = {
   resultTotal: $("#resultTotal"),
   resultCorrect: $("#resultCorrect"),
   resultWrong: $("#resultWrong"),
+  resultLearningSummary: $("#resultLearningSummary"),
   resultWrongList: $("#resultWrongList"),
   resultScope: $("#resultScope"),
   restartRoundButton: $("#restartRoundButton"),
@@ -1005,11 +1012,29 @@ async function loadAllData() {
     groupIds: normalizeGroupIds(word.groupIds),
     correctCount: Math.max(0, Number(word.correctCount || 0)),
     wrongCount: Math.max(0, Number(word.wrongCount || 0)),
+    errorCount: Math.max(0, Number(word.errorCount || word.wrongCount || 0)),
+    sessionErrorCount: Math.max(0, Number(word.sessionErrorCount || 0)),
+    consecutiveErrors: Math.max(
+      0,
+      Number(word.consecutiveErrors || word.wrongStreak || 0)
+    ),
+    reinforcementCorrectStreak: Math.max(
+      0,
+      Number(word.reinforcementCorrectStreak || 0)
+    ),
+    repeatWrongOptionCount: Math.max(
+      0,
+      Number(word.repeatWrongOptionCount || 0)
+    ),
     correctStreak: Math.max(0, Number(word.correctStreak || 0)),
     wrongStreak: Math.max(0, Number(word.wrongStreak || 0)),
-    lastResult: word.lastResult === "correct" || word.lastResult === "wrong"
+    lastResult:
+      word.lastResult === "correct" ||
+      word.lastResult === "wrong" ||
+      word.lastResult === "hard"
       ? word.lastResult
       : "",
+    lastAnsweredAt: Number(word.lastAnsweredAt || word.lastReviewedAt || 0) || null,
     answerHistory: Array.isArray(word.answerHistory) ? word.answerHistory.slice(-40) : [],
     reviewSchemaVersion: 2,
   }));
@@ -1022,8 +1047,11 @@ async function loadAllData() {
   if (!["10", "15", "20"].includes(String(state.settings.count))) {
     state.settings.count = "10";
   }
-  if (!["new", "review", "wrong"].includes(state.settings.studyPhase)) {
-    state.settings.studyPhase = "new";
+  if (state.settings.studyPhase === "new" || state.settings.studyPhase === "wrong") {
+    state.settings.studyPhase = "learn";
+  }
+  if (!["learn", "review"].includes(state.settings.studyPhase)) {
+    state.settings.studyPhase = "learn";
   }
   if (!["10", "20", "30"].includes(String(state.settings.memorizeCount))) {
     state.settings.memorizeCount = "10";
@@ -2211,12 +2239,19 @@ function renderHome() {
     (word) =>
       !state.wordMarks.local?.[word.key]?.familiar && wordMatchesQuizScope(word)
   );
+  const homeBuckets = learningPhaseBuckets(homeReadyWords);
+  const homeReviewCount = studyPhaseWords(homeReadyWords, "review").length;
   elements.homeLearnCount.textContent = String(
-    studyPhaseWords(homeReadyWords, "new").length
+    homeBuckets.newWords.length + homeBuckets.reinforcementWords.length
   );
-  elements.homeReviewCount.textContent = String(
-    studyPhaseWords(homeReadyWords, "review").length
-  );
+  const learnSummary = `新 ${homeBuckets.newWords.length} · 强化 ${homeBuckets.reinforcementWords.length}`;
+  elements.homeLearnDetail.textContent = state.round
+    ? `继续上次抽背 · ${learnSummary}`
+    : state.memorizeSession
+      ? `继续上次记背 · ${learnSummary}`
+      : learnSummary;
+  elements.homeReviewCount.textContent = String(homeReviewCount);
+  elements.homeReviewDetail.textContent = `到期 ${homeReviewCount}`;
   const streak = checkinStreak(state.settings.checkinDates || []);
   elements.homeStreak.textContent = `${streak} 天`;
   elements.startLearningButton.textContent = state.round
@@ -2293,7 +2328,6 @@ function renderClassificationGroups() {
     elements.classificationGroupList.append(button);
   }
   elements.classifyScopeLabel.textContent = selectedQuizScopeLabel();
-  elements.classifyWrongButton.disabled = !state.lastResult?.wrongWords?.length;
 }
 
 function validGroupIdSet() {
@@ -3563,7 +3597,7 @@ function updateQuizPoolCount() {
       mark?.familiar &&
       (!manifest?.wordShards || Object.hasOwn(manifest.wordShards, key))
   ).length;
-  const phase = state.settings.studyPhase || "new";
+  const phase = state.settings.studyPhase || "learn";
   const localPool =
     wordbookId === "local"
       ? eligibleQuizWords(state.words).filter(
@@ -3583,42 +3617,69 @@ function updateQuizPoolCount() {
         : "首次使用需下载";
   elements.startQuizButton.disabled = count === 0;
   elements.quickStartButton.disabled = count === 0;
-  elements.startQuizButton.textContent =
-    phase === "review"
-      ? "开始到期复习"
-      : phase === "wrong"
-        ? "开始错题强化"
-        : "开始新学";
+  elements.startQuizButton.textContent = phase === "review" ? "开始复习" : "开始学习";
+  if (wordbookId === "local") {
+    const buckets = learningPhaseBuckets(localPool);
+    const limit = Math.max(1, Number(elements.quizCount.value) || 10);
+    const newCount = phase === "learn" ? Math.min(limit, buckets.newWords.length) : 0;
+    const reinforcementCount =
+      phase === "learn" ? buckets.reinforcementWords.length : 0;
+    const dueCount = phase === "review" ? count : newCount + reinforcementCount;
+    elements.learnNewCount.textContent = String(newCount);
+    elements.learnReinforcementCount.textContent = String(reinforcementCount);
+    elements.learnQueueTotal.textContent = String(dueCount);
+    elements.learnMasteredCount.textContent = String(
+      localPool.filter(
+        (word) =>
+          Number(word.correctStreak || 0) >= 2 &&
+          word.lastResult !== "wrong"
+      ).length
+    );
+    elements.learningSummary.hidden = false;
+  } else {
+    elements.learningSummary.hidden = true;
+  }
 }
 
-function studyPhaseWords(words, phase = state.settings.studyPhase || "new") {
+function studyPhaseWords(words, phase = state.settings.studyPhase || "learn") {
   const now = Date.now();
   if (phase === "review") {
     return words
       .filter(
         (word) =>
           Number.isFinite(Number(word.nextReviewAt)) &&
-          Number(word.nextReviewAt) <= now
+          (Number(word.nextReviewAt) <= now ||
+            (state.wordMarks.local?.[word.key]?.starred &&
+              Boolean(word.lastReviewedAt)))
       )
       .sort((a, b) => Number(a.nextReviewAt) - Number(b.nextReviewAt));
   }
-  if (phase === "wrong") {
-    return words
-      .filter((word) => Number(word.wrongCount || 0) > 0)
-      .sort(
-        (a, b) =>
-          Number(b.wrongStreak || 0) - Number(a.wrongStreak || 0) ||
-          Number(b.wrongCount || 0) - Number(a.wrongCount || 0)
-      );
-  }
+  const buckets = learningPhaseBuckets(words);
+  return [...new Set([...buckets.newWords, ...buckets.reinforcementWords])];
+}
+
+function learningPhaseBuckets(words) {
   const fresh = words.filter(
     (word) => !word.lastReviewedAt && !Number.isFinite(Number(word.nextReviewAt))
   );
-  return fresh.length ? fresh : words;
+  const newWords = fresh.length ? fresh : words.filter((word) => !word.lastReviewedAt);
+  const reinforcementWords = words
+    .filter(
+      (word) =>
+        Number(word.wrongCount || 0) > 0 ||
+        word.lastResult === "wrong" ||
+        word.lastResult === "hard"
+    )
+    .sort(
+      (a, b) =>
+        Number(b.wrongStreak || 0) - Number(a.wrongStreak || 0) ||
+        Number(b.wrongCount || 0) - Number(a.wrongCount || 0)
+    );
+  return { newWords, reinforcementWords };
 }
 
 function renderStudyPhase() {
-  const phase = state.settings.studyPhase || "new";
+  const phase = state.settings.studyPhase || "learn";
   for (const button of $$("[data-study-phase]")) {
     button.classList.toggle("is-active", button.dataset.studyPhase === phase);
     button.setAttribute(
@@ -4350,6 +4411,12 @@ function createRound({
     })),
     history: [],
     feedback: null,
+    reinforcement: {
+      entries: {},
+      requiredStreak: {},
+      correctStreak: {},
+      lastWrongOption: {},
+    },
     startedAt: Date.now(),
     label,
   };
@@ -4364,7 +4431,12 @@ function createRound({
 }
 
 async function startRegularRound() {
-  const wordbookId = state.settings.wordbook || "local";
+  // Freeze the submitted choice before loading a shared shard. Background sync
+  // may update settings while the request is in flight and must not silently
+  // replace the mode or phase the user just selected.
+  const wordbookId = elements.quizWordbook.value || state.settings.wordbook || "local";
+  const phase = state.settings.studyPhase || "learn";
+  const requestedMode = elements.quizMode.value || state.settings.mode || "choice";
   let wordPool;
   if (wordbookId === "local") {
     wordPool = state.words;
@@ -4406,21 +4478,34 @@ async function startRegularRound() {
       return;
     }
   }
-  const phase = state.settings.studyPhase || "new";
-  const scopeKeys = null;
+  let countOverride = elements.quizCount.value;
   if (wordbookId === "local") {
     const scopedPool = eligibleQuizWords(wordPool).filter(
       (word) =>
         !state.wordMarks.local?.[word.key]?.familiar && wordMatchesQuizScope(word)
     );
-    wordPool = studyPhaseWords(scopedPool, phase);
+    if (phase === "review") {
+      wordPool = studyPhaseWords(scopedPool, "review");
+    } else {
+      const buckets = learningPhaseBuckets(scopedPool);
+      const limit = Math.max(1, Number(elements.quizCount.value) || 10);
+      const newWords = buckets.newWords.slice(0, limit);
+      const newKeys = new Set(newWords.map((word) => word.key));
+      const reinforcementWords = buckets.reinforcementWords
+        .filter((word) => !newKeys.has(word.key))
+        .slice(0, Math.min(5, limit));
+      wordPool = [...newWords, ...reinforcementWords].map((word) => ({
+        ...word,
+        sessionErrorCount: 0,
+        reinforcementCorrectStreak: 0,
+      }));
+      countOverride = "all";
+    }
     if (!wordPool.length) {
       toast(
         phase === "review"
           ? "今天没有到期复习的单词。"
-          : phase === "wrong"
-            ? "当前分组还没有错题。"
-            : "当前分组没有可新学的单词。"
+          : "当前分组没有待学习或待强化的单词。"
       );
       return;
     }
@@ -4428,19 +4513,18 @@ async function startRegularRound() {
   const roundMode =
     phase === "review"
       ? "review"
-      : phase === "new" && state.settings.mode === "choice"
+      : phase === "learn" && requestedMode === "choice"
       ? "choice"
-      : state.settings.mode;
-  const label = phase === "new" ? "new-learn" : phase === "review" ? "due-review" : "wrong-drill";
+      : requestedMode;
+  const label = phase === "learn" ? "new-learn" : "due-review";
   const created = createRound({
     wordPool,
     wordbookId,
-    count: elements.quizCount.value,
-    poolKeys: scopeKeys,
+    count: countOverride,
     label,
     mode: roundMode,
   });
-  if (created && phase === "new" && state.round) {
+  if (created && phase === "learn" && state.round) {
     const snapshot = state.round.wordSnapshot;
     state.learningBatch = {
       id: state.round.id,
@@ -4673,6 +4757,99 @@ function renderAnswerChoices(round, word) {
   elements.choiceSkipRow.hidden = Boolean(feedback);
 }
 
+function scheduleLearningReinforcement(round, word, isCorrect, selectedKey = "") {
+  if (
+    !round ||
+    !word ||
+    !["new-learn", "batch-test"].includes(round.label)
+  ) {
+    return null;
+  }
+  const reinforcement = round.reinforcement || {
+    entries: {},
+    requiredStreak: {},
+    correctStreak: {},
+    lastWrongOption: {},
+  };
+  round.reinforcement = reinforcement;
+  const key = word.key;
+  const wrongCount = round.history.filter(
+    (item) => item.key === key && item.correct === false
+  ).length;
+  const entries = Number(reinforcement.entries[key] || 0);
+  const required = wrongCount >= 2 ? 2 : 1;
+  reinforcement.requiredStreak[key] = Math.max(
+    Number(reinforcement.requiredStreak[key] || 0),
+    required
+  );
+
+  if (isCorrect) {
+    const currentStreak = Number(reinforcement.correctStreak[key] || 0) + 1;
+    reinforcement.correctStreak[key] = currentStreak;
+    if (
+      entries > 0 &&
+      currentStreak < reinforcement.requiredStreak[key] &&
+      entries < 5
+    ) {
+      scheduleReinforcementAtGap(round, key, 2, "继续强化");
+    }
+    return {
+      sessionErrorCount: wrongCount,
+      reinforcementCorrectStreak: currentStreak,
+      repeatWrongOptionCount: Math.max(
+        0,
+        Number(word.repeatWrongOptionCount || 0)
+      ),
+      consecutiveErrors: 0,
+    };
+  }
+
+  if (entries >= 5) {
+    return {
+      sessionErrorCount: wrongCount,
+      reinforcementCorrectStreak: 0,
+      repeatWrongOptionCount: Math.max(
+        0,
+        Number(word.repeatWrongOptionCount || 0)
+      ),
+      consecutiveErrors: wrongCount,
+    };
+  }
+  reinforcement.correctStreak[key] = 0;
+  reinforcement.entries[key] = entries + 1;
+  const repeated =
+    selectedKey &&
+    reinforcement.lastWrongOption[key] &&
+    reinforcement.lastWrongOption[key] === selectedKey;
+  if (selectedKey) reinforcement.lastWrongOption[key] = selectedKey;
+  const gap = wrongCount >= 3 ? 2 : wrongCount === 2 ? 2 : 4;
+  scheduleReinforcementAtGap(
+    round,
+    key,
+    gap,
+    repeated ? "易混项强化" : "答错强化"
+  );
+  return {
+    sessionErrorCount: wrongCount,
+    reinforcementCorrectStreak: 0,
+    repeatWrongOptionCount:
+      Number(word.repeatWrongOptionCount || 0) + (repeated ? 1 : 0),
+    consecutiveErrors: wrongCount,
+  };
+}
+
+function scheduleReinforcementAtGap(round, key, gap, reason) {
+  round.pending = round.pending.filter((item) => item.key !== key);
+  if (!round.pending.length) return;
+  const index = Math.min(round.pending.length, Math.max(1, gap));
+  round.pending.splice(index, 0, {
+    key,
+    type: reason === "易混项强化" ? "choice-en-zh" : chooseQuestionType(round.mode),
+    reinforcement: true,
+    reason,
+  });
+}
+
 async function submitChoiceAnswer(option) {
   const round = state.round;
   if (!round?.current || round.feedback || !option) return;
@@ -4713,8 +4890,16 @@ async function submitChoiceAnswer(option) {
     userAnswer: option.label,
     answeredAt: Date.now(),
   });
+  const reinforcementMetadata = scheduleLearningReinforcement(
+    round,
+    word,
+    correct,
+    option.key
+  );
   if (round.wordbookId === "local") {
-    const updated = await db.updateWordAfterAnswer(word.key, correct);
+    const updated = await db.updateWordAfterAnswer(word.key, correct, {
+      reinforcement: reinforcementMetadata,
+    });
     if (updated) {
       state.wordMap.set(updated.key, updated);
       round.wordSnapshot[updated.key] = updated;
@@ -4894,7 +5079,9 @@ function renderQuiz() {
   elements.reviewRatingControls.hidden = true;
   elements.answerChoices.hidden = true;
   elements.choiceSkipRow.hidden = true;
-  elements.questionKicker.textContent = QUESTION_LABELS[questionType];
+  elements.questionKicker.textContent = round.current.reason
+    ? `${QUESTION_LABELS[questionType]} · ${round.current.reason}`
+    : QUESTION_LABELS[questionType];
   const choiceQuestion = isChoiceQuestion(questionType);
   const audioQuestion = isAudioQuestion(questionType);
 
@@ -4939,7 +5126,8 @@ function renderQuiz() {
   }
   state.renderedQuestionToken = questionToken;
 
-  elements.answerForm.hidden = Boolean(round.feedback) || choiceQuestion;
+  elements.answerForm.hidden =
+    Boolean(round.feedback) || choiceQuestion || questionType === "review-recall";
   elements.reviewRatingControls.hidden =
     Boolean(round.feedback) || questionType !== "review-recall";
   renderAnswerChoices(round, word);
@@ -5067,9 +5255,17 @@ async function submitCurrentAnswer(skipped = false) {
     userAnswer: answer,
     answeredAt: Date.now(),
   });
+  const reinforcementMetadata = scheduleLearningReinforcement(
+    round,
+    word,
+    correct,
+    answer
+  );
 
   if (round.wordbookId === "local") {
-    const updated = await db.updateWordAfterAnswer(word.key, correct);
+    const updated = await db.updateWordAfterAnswer(word.key, correct, {
+      reinforcement: reinforcementMetadata,
+    });
     if (updated) {
       state.wordMap.set(updated.key, updated);
       round.wordSnapshot[updated.key] = updated;
@@ -5124,6 +5320,27 @@ async function finishActiveRound() {
   const total = round.history.length;
   const correct = round.history.filter((item) => item.correct).length;
   const wrongItems = round.history.filter((item) => !item.correct);
+  const learningByKey = new Map();
+  for (const item of round.history) {
+    const entries = learningByKey.get(item.key) || [];
+    entries.push(item);
+    learningByKey.set(item.key, entries);
+  }
+  const learningStats = {
+    learned: learningByKey.size,
+    firstCorrect: [...learningByKey.values()].filter(
+      (entries) => entries[0]?.correct
+    ).length,
+    reinforcedCorrect: [...learningByKey.values()].filter(
+      (entries) =>
+        entries.length > 1 &&
+        entries[0]?.correct === false &&
+        entries.at(-1)?.correct === true
+    ).length,
+    stillWrong: [...learningByKey.values()].filter(
+      (entries) => entries.at(-1)?.correct === false
+    ).length,
+  };
   const session = {
     completedAt: Date.now(),
     mode: round.mode,
@@ -5134,6 +5351,7 @@ async function finishActiveRound() {
     total,
     correct,
     wrong: wrongItems.length,
+    learningStats,
     accuracy: Math.round((correct / total) * 100),
     wrongWords: wrongItems.map((item) => ({
       key: item.key,
@@ -5175,6 +5393,13 @@ function renderRoundResult(session) {
   elements.resultTotal.textContent = String(session.total);
   elements.resultCorrect.textContent = String(session.correct);
   elements.resultWrong.textContent = String(session.wrong);
+  const learningStats = session.learningStats;
+  elements.resultLearningSummary.hidden = !learningStats;
+  if (learningStats) {
+    elements.resultLearningSummary.textContent =
+      `本组新学 ${learningStats.learned} · 首次答对 ${learningStats.firstCorrect} · ` +
+      `强化后答对 ${learningStats.reinforcedCorrect} · 仍需复习 ${learningStats.stillWrong}`;
+  }
   elements.resultScope.textContent = `抽背范围：${session.scopeLabel || "全部分组"}`;
   clearElement(elements.resultWrongList);
   elements.resultWrongList.hidden = !session.wrongWords?.length;
@@ -5219,7 +5444,7 @@ function reconcileRoundCollections(round) {
   for (const pending of round.pending) {
     if (
       eligibleMap.has(pending.key) &&
-      !historyKeys.has(pending.key) &&
+      (!historyKeys.has(pending.key) || pending.reinforcement === true) &&
       !pendingSeen.has(pending.key) &&
       (!round.current || pending.key !== round.current.key)
     ) {
@@ -5331,6 +5556,12 @@ async function restoreActiveRound() {
         .map((word) => [word.key, word])
     );
   }
+  saved.reinforcement = saved.reinforcement || {
+    entries: {},
+    requiredStreak: {},
+    correctStreak: {},
+    lastWrongOption: {},
+  };
   state.round = saved;
   await reconcileActiveRound();
   if (state.round) {
@@ -5570,7 +5801,9 @@ function normalizeImportedWord(raw) {
     nextReviewAt: Number(raw.nextReviewAt || 0) || null,
     reviewIntervalDays: Math.max(0, Number(raw.reviewIntervalDays || 0)),
     lastResult:
-      raw.lastResult === "correct" || raw.lastResult === "wrong"
+      raw.lastResult === "correct" ||
+      raw.lastResult === "wrong" ||
+      raw.lastResult === "hard"
         ? raw.lastResult
         : "",
     answerHistory: Array.isArray(raw.answerHistory)
@@ -5801,7 +6034,15 @@ function bindEvents() {
   });
   elements.chooseGroupButton.addEventListener("click", () => switchView("study"));
   elements.homeLearnCard.addEventListener("click", async () => {
-    state.settings.studyPhase = "new";
+    if (state.round) {
+      switchView("quiz");
+      return;
+    }
+    if (state.memorizeSession) {
+      switchView("memorize");
+      return;
+    }
+    state.settings.studyPhase = "learn";
     await saveSettings();
     switchView("study");
   });
@@ -5819,7 +6060,6 @@ function bindEvents() {
   });
   elements.classifyBackHomeButton.addEventListener("click", () => switchView("home"));
   elements.classifyLibraryButton.addEventListener("click", () => switchView("library"));
-  elements.classifyWrongButton.addEventListener("click", startWrongReview);
   elements.classificationGroupList.addEventListener("click", async (event) => {
     const button = event.target.closest("[data-classify-group]");
     if (!button) return;

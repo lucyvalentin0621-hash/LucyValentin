@@ -73,48 +73,43 @@
             <p class="home-greeting" id="homeGreeting">Ready for today’s words?</p>
             <h1 id="homeHeading">词迹</h1>
             <p class="home-tagline">把今天的单词，放进风景里。</p>
-            <div class="home-progress" aria-label="今日学习概览">
+            <section class="home-checkin-card home-checkin-hero" aria-label="每日打卡">
               <div>
-                <span>当前分组</span>
-                <strong id="homeGroupLabel">全部分组</strong>
+                <strong id="checkinStreak">连续 0 天</strong>
+                <span>今天也留下一个学习印记。</span>
               </div>
-              <button class="home-metric-button" id="homeLearnCard" type="button">
-                <span>Learn 新学</span>
-                <strong id="homeLearnCount">0</strong>
+              <button class="button button-primary button-small" id="checkInButton" type="button">
+                今日打卡
               </button>
-              <button class="home-metric-button" id="homeReviewCard" type="button">
-                <span>Review 复习</span>
-                <strong id="homeReviewCount">0</strong>
-              </button>
-              <div>
-                <span>连续学习</span>
-                <strong id="homeStreak">0 天</strong>
-              </div>
+              <div class="checkin-week" id="checkinWeek" aria-label="本周打卡" hidden></div>
+            </section>
+            <div class="home-scope-line">
+              <span>当前分组</span>
+              <strong id="homeGroupLabel">全部分组</strong>
+              <span class="home-streak-line">连续 <strong id="homeStreak">0 天</strong></span>
             </div>
-            <div class="home-actions">
-              <button class="button button-primary home-start" id="startLearningButton" type="button">
-                开始学习
+            <div class="home-progress home-entry-grid" aria-label="开始学习">
+              <button class="home-metric-button home-entry-card home-entry-learn" id="homeLearnCard" type="button">
+                <span>学习</span>
+                <strong id="homeLearnCount">0</strong>
+                <small id="homeLearnDetail">新 0 · 强化 0</small>
+                <em>进入分组与题数设置</em>
               </button>
-              <button class="button button-secondary" id="chooseGroupButton" type="button">
-                选择单词分组
+              <button class="home-metric-button home-entry-card home-entry-review" id="homeReviewCard" type="button">
+                <span>复习</span>
+                <strong id="homeReviewCount">0</strong>
+                <small id="homeReviewDetail">到期 0</small>
+                <em>只看今天到期的词</em>
               </button>
-              <button class="button button-quiet" id="homeLibraryButton" type="button" hidden>
-                词库管理
-              </button>
-              <button class="button button-secondary" id="resumeLearningButton" type="button" hidden>
-                继续上次学习
-              </button>
+            </div>
+            <div class="home-actions home-actions-legacy" hidden>
+              <button id="startLearningButton" type="button">继续上次学习</button>
+              <button id="chooseGroupButton" type="button">选择单词分组</button>
+              <button id="homeLibraryButton" type="button">词库管理</button>
+              <button id="resumeLearningButton" type="button">继续上次学习</button>
             </div>
           </div>
         </div>
-        <section class="home-checkin-card" aria-label="每日打卡">
-          <div class="checkin-week" id="checkinWeek" aria-label="本周打卡" hidden></div>
-          <div>
-            <strong id="checkinStreak">连续 0 天</strong>
-            <span>每天完成一点，就能留下轨迹。</span>
-          </div>
-          <button class="button button-primary button-small" id="checkInButton" type="button">今日打卡</button>
-        </section>
       </section>
 
       <section class="app-view" id="view-library" aria-labelledby="libraryHeading" hidden>
@@ -500,9 +495,8 @@
         </div>
 
         <div class="study-phase-tabs" id="studyPhaseTabs" role="tablist" aria-label="学习阶段">
-          <button class="study-phase-tab is-active" type="button" data-study-phase="new">新学 Learn</button>
-          <button class="study-phase-tab" type="button" data-study-phase="review">复习 Review</button>
-          <button class="study-phase-tab" type="button" data-study-phase="wrong">错题强化</button>
+          <button class="study-phase-tab is-active" type="button" data-study-phase="learn">学习</button>
+          <button class="study-phase-tab" type="button" data-study-phase="review">复习</button>
         </div>
 
         <div class="study-layout">
@@ -548,9 +542,12 @@
               开始抽背
             </button>
             <p class="pool-count" id="quizPoolCount">可抽背词条：0</p>
-            <button class="text-button" id="classifyWrongButton" type="button">
-              只复习上一轮错题
-            </button>
+            <div class="learning-summary" id="learningSummary">
+              <span>本组新学 <strong id="learnNewCount">0</strong></span>
+              <span>待强化 <strong id="learnReinforcementCount">0</strong></span>
+              <span>队列总数 <strong id="learnQueueTotal">0</strong></span>
+              <span>已掌握 <strong id="learnMasteredCount">0</strong></span>
+            </div>
 
             <div class="voice-settings">
               <div class="setting-title-row">
@@ -704,6 +701,7 @@
                 <div><strong id="resultCorrect">0</strong><span>答对</span></div>
                 <div><strong id="resultWrong">0</strong><span>答错</span></div>
               </div>
+              <div class="result-learning-summary" id="resultLearningSummary" hidden></div>
               <div class="result-wrong-list" id="resultWrongList"></div>
               <div class="result-actions">
                 <button class="button button-primary" id="startBatchTestButton" type="button" hidden>

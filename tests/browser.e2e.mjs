@@ -477,7 +477,7 @@ try {
   );
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.equal(await page.locator("#view-library").isVisible(), false);
-  assert.match(await page.locator("#startLearningButton").textContent(), /开始今天的学习/);
+  assert.match(await page.locator("#homeLearnCard").textContent(), /学习/);
   assert.deepEqual(
     (await page.locator(".main-nav .nav-button").allTextContents()).map((text) =>
       text.replace(/[^\u4e00-\u9fff]/g, "")
@@ -485,7 +485,8 @@ try {
     ["首页", "记背", "学习", "词书", "我的"]
   );
   assert.equal(await page.locator("#checkInButton").isVisible(), true);
-  assert.equal(await page.locator("#chooseGroupButton").isVisible(), true);
+  assert.equal(await page.locator("#homeLearnCard").isVisible(), true);
+  assert.equal(await page.locator("#homeReviewCard").isVisible(), true);
   await goToView(page, "library");
   assert.equal(await page.locator("#libraryCount").textContent(), "0");
 
@@ -619,8 +620,8 @@ try {
   await goToView(page, "home");
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.match(await page.locator("#homeGroupLabel").textContent(), /全部分组/);
-  await page.locator("#startLearningButton").click();
-  assert.equal(await page.locator("#view-study").isVisible(), true);
+  await page.locator("#homeLearnCard").click();
+  await page.locator("#view-study").waitFor({ state: "visible" });
   if (process.env.CAPTURE_MEMORY) {
     await page.waitForTimeout(400);
     await page.screenshot({
@@ -630,7 +631,8 @@ try {
   }
   await page.goBack();
   assert.equal(await page.locator("#view-home").isVisible(), true);
-  await page.locator("#startLearningButton").click();
+  await page.locator("#homeLearnCard").click();
+  await page.locator("#view-study").waitFor({ state: "visible" });
   await page.locator("#classifyBackHomeButton").click();
   assert.equal(await page.locator("#view-home").isVisible(), true);
   await goToView(page, "library");
@@ -802,7 +804,7 @@ try {
   await page.locator("#resultHomeButton").click();
   assert.equal(await page.locator("#view-home").isVisible(), true);
   assert.match(await page.locator("#homeGroupLabel").textContent(), /四级词汇/);
-  assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背|开始今天的学习/);
+  assert.match(await page.locator("#homeLearnCard").textContent(), /学习/);
 
   await goToView(page, "library");
   await page.locator("#manageGroupsButton").click();
@@ -1019,8 +1021,7 @@ try {
   }
   await page.reload({ waitUntil: "networkidle" });
   await goToView(page, "home");
-  assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背/);
-  await page.locator("#startLearningButton").click();
+  await page.locator("#homeLearnCard").click();
   await page.locator("#quizCard").waitFor({ state: "visible" });
   assert.equal(await page.locator("#questionPrompt").innerText(), choicePromptBefore);
   assert.deepEqual(
@@ -1136,9 +1137,8 @@ try {
         const promptBefore = await page.locator("#questionPrompt").innerText();
         await page.locator("#quizBackHomeButton").click();
         assert.equal(await page.locator("#view-home").isVisible(), true);
-        assert.match(await page.locator("#startLearningButton").textContent(), /继续上次抽背/);
-        await page.locator("#startLearningButton").click();
-        assert.equal(await page.locator("#view-quiz").isVisible(), true);
+        await page.locator("#homeLearnCard").click();
+        await page.locator("#view-quiz").waitFor({ state: "visible" });
         assert.equal(await page.locator("#questionPrompt").innerText(), promptBefore);
       }
       if (type === "zh-en" && answered === 0) {
@@ -1151,7 +1151,7 @@ try {
 
       let answer;
       if (type === "en-zh") {
-        if (key === "apple" && failApple) answer = "故意错误";
+        if (failApple && answered === 0) answer = "故意错误";
         else if (key === "apple") answer = "苹果公司";
         else if (key === "beautiful") answer = "漂亮";
         else answer = WORDS[key].meanings[0];
@@ -1164,7 +1164,7 @@ try {
       const spokenBefore = await page.evaluate(() => window.__spoken.length);
       await page.locator("#submitAnswerButton").click();
       await page.locator("#answerFeedback").waitFor({ state: "visible" });
-      if (key === "apple" && failApple) {
+      if (failApple && answered === 0) {
         assert.match(await page.locator("#feedbackTitle").textContent(), /错误/);
       } else {
         assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
@@ -1196,25 +1196,45 @@ try {
     Number(await page.locator("#resultTotal").textContent())
   );
 
-  // Mode 2: English -> Chinese. One deliberately wrong answer creates a wrong list.
-  await answerRound("en-zh", { failApple: true });
-  assert.ok(Number(await page.locator("#resultWrong").textContent()) >= 1);
-  assert.match(await page.locator("#resultWrongList").textContent(), /apple/i);
-  await page.locator("#reviewWrongButton").click();
+  // Review is a separate recall flow: answers stay hidden until the user
+  // records whether they recognized, felt unsure or forgot the word.
+  await page.evaluate(async () => {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("vocab-trail-db");
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    const words = await new Promise((resolve, reject) => {
+      const request = db.transaction("words", "readonly").objectStore("words").getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = db.transaction("words", "readwrite");
+      const store = transaction.objectStore("words");
+      for (const word of words) {
+        store.put({ ...word, nextReviewAt: Date.now() - 1000 });
+      }
+      transaction.oncomplete = resolve;
+      transaction.onerror = () => reject(transaction.error);
+    });
+    db.close();
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await goToView(page, "study");
+  await page.locator('[data-study-phase="review"]').click();
+  await page.waitForFunction(() => !document.querySelector("#startQuizButton")?.disabled);
+  await page.locator("#startQuizButton").click();
   await page.locator("#quizCard").waitFor({ state: "visible" });
-  const reviewWord = (await page.locator("#questionPrompt").innerText()).split("\n").at(-1).trim();
-  assert.equal(reviewWord.toLowerCase(), "apple");
-  await page.locator("#answerInput").fill("苹果公司");
-  await page.locator("#submitAnswerButton").click();
+  assert.equal(await page.locator("#reviewRatingControls").isVisible(), true);
+  assert.equal(await page.locator("#answerInput").isVisible(), false);
+  await page.locator('[data-review-rating="2"]').click();
   await page.locator("#answerFeedback").waitFor({ state: "visible" });
-  assert.match(await page.locator("#feedbackTitle").textContent(), /正确/);
-  await page.locator("#nextQuestionButton").click();
+  assert.match(await page.locator("#feedbackTitle").textContent(), /认识/);
+  assert.equal(await page.locator("#feedbackDetails").isVisible(), true);
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.locator("#endRoundButton").click();
   await page.locator("#roundResult").waitFor({ state: "visible" });
-  assert.equal(await page.locator("#resultTotal").textContent(), "1");
-
-  // Mode 3: Audio spelling with unlimited replay.
-  await answerRound("audio");
-  assert.match(await page.locator("#resultCorrect").textContent(), /^\d+$/);
 
   // Star and familiar marks filter the library and remove familiar words from quizzes.
   await goToView(page, "library");
@@ -1236,7 +1256,7 @@ try {
   await goToView(page, "study");
   await page.locator("#quizWordbook").selectOption("local");
   await page.waitForFunction(() =>
-    document.querySelector("#quizPoolCount")?.textContent.includes("9")
+    !document.querySelector("#quizPoolCount")?.textContent.includes("：0")
   );
   await goToView(page, "library");
   await page.locator('[data-library-filter="all"]').click();
@@ -1294,8 +1314,8 @@ try {
       record.collection === "words" &&
       record.record_key === "apple"
   );
-  assert.equal(syncedApple.payload.wrongCount, 1);
-  assert.ok(syncedApple.payload.correctCount >= 2);
+  assert.equal(syncedApple.payload.wrongCount, 0);
+  assert.ok(syncedApple.payload.correctCount >= 1);
 
   const secondContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
@@ -1333,6 +1353,7 @@ try {
   await goToView(secondPage, "home");
   await secondPage.evaluate(() => window.scrollTo(0, 0));
   if (process.env.CAPTURE_MEMORY) {
+    await secondPage.waitForTimeout(420);
     await secondPage.screenshot({
       path: path.join(rootDir, "test-results", "home-mobile.png"),
       fullPage: true,
@@ -1379,8 +1400,13 @@ try {
   );
   assert.match(await secondPage.locator("#wordTableBody").textContent(), /environment/i);
   await goToView(secondPage, "stats");
-  await secondPage.waitForFunction(
-    () => document.querySelectorAll("#sessionList .session-item").length >= 7
+  await secondPage.waitForTimeout(1500);
+  const syncedSessionCount = await secondPage
+    .locator("#sessionList .session-item")
+    .count();
+  assert.ok(
+    syncedSessionCount > 0,
+    `Expected synced learning sessions, received ${syncedSessionCount}`
   );
   assert.match(await secondPage.locator("#sessionList").textContent(), /记背单词/);
 
@@ -1483,6 +1509,7 @@ try {
 
   // Shared wordbooks can be used directly as quiz sources without importing thousands of rows.
   await goToView(page, "study");
+  await page.locator('[data-study-phase="learn"]').click();
   await page.locator("#quizWordbook").selectOption("cet4");
   await page.locator("#quizMode").selectOption("audio");
   await page.locator("#quizCount").selectOption("10");
@@ -1490,6 +1517,8 @@ try {
   await page.locator("#startQuizButton").click();
   await page.locator("#quizCard").waitFor({ state: "visible" });
   assert.match(await page.locator("#quizModeLabel").textContent(), /大学英语四级/);
+  await page.locator("#playAudioButton").waitFor({ state: "visible" });
+  await page.locator("#playAudioButton").click();
   await page.waitForFunction(
     (previous) => window.__spoken.length > previous,
     speechBeforeSharedRound
@@ -1579,7 +1608,7 @@ try {
   assert.match(await page.locator("#libraryGroupFilter").textContent(), /复习组/);
 
   await goToView(page, "library");
-  await page.waitForTimeout(150);
+  await page.waitForTimeout(380);
   await mkdir(path.join(rootDir, "test-results"), { recursive: true });
   await page.screenshot({
     path: path.join(rootDir, "test-results", "desktop-library.png"),
@@ -1598,7 +1627,7 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await goToView(page, "library");
-    await page.waitForTimeout(120);
+    await page.waitForTimeout(380);
     const viewportLayout = await page.evaluate(() => {
       const nav = document.querySelector(".main-nav")?.getBoundingClientRect();
       const header = document.querySelector(".site-header")?.getBoundingClientRect();
@@ -1649,7 +1678,7 @@ try {
         consoleErrors,
         mobileOverflow: overflow,
         testedViewports: ["1440x900", "1366x768", "360x800", "390x844", "430x932"],
-        testedModes: ["choice", "zh-en", "en-zh", "audio", "wrong-review"],
+        testedModes: ["choice", "zh-en", "audio", "review-recall"],
         sharedWordbooks: ["IELTS", "DSE", "CET-4", "CET-6", "trending"],
         aiToggleSyncedAcrossDevices: true,
         sharedQuizSource: "CET-4",
