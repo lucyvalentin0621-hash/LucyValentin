@@ -323,6 +323,7 @@ const elements = {
   memoryResultHard: $("#memoryResultHard"),
   memoryResultGood: $("#memoryResultGood"),
   memoryAgainButton: $("#memoryAgainButton"),
+  memoryTestButton: $("#memoryTestButton"),
   prevMemoryButton: $("#prevMemoryButton"),
   nextMemoryButton: $("#nextMemoryButton"),
   endMemorizeButton: $("#endMemorizeButton"),
@@ -4105,6 +4106,35 @@ async function startMemorizeSession() {
   }
 }
 
+function startMemoryBatchTest() {
+  const result = state.lastMemorizeResult;
+  if (!result?.keys?.length) {
+    toast("当前没有可测试的记背组。");
+    return;
+  }
+  const source = result.source || "local";
+  const sourceWords =
+    source === "local"
+      ? state.words
+      : Object.values(state.shared.loadedBooks[source]?.shards || {}).flatMap(
+          (shard) => (shard.words || []).map(normalizeSharedWord)
+        );
+  const keys = new Set(result.keys);
+  const wordPool = sourceWords.filter((word) => keys.has(word.key));
+  if (!wordPool.length) {
+    toast("这组单词已经不在当前词库中。", "error");
+    return;
+  }
+  createRound({
+    wordPool,
+    wordbookId: source,
+    poolKeys: [...keys],
+    count: "all",
+    label: "memory-batch-test",
+    mode: "choice",
+  });
+}
+
 function revealMemoryMeaning() {
   if (!state.memorizeSession?.current) return;
   state.memorizeSession.revealed = true;
@@ -4182,6 +4212,8 @@ async function finishMemorizeSession() {
     again: counts[0],
     hard: counts[1],
     good: counts[2],
+    keys: session.results.map((item) => item.key),
+    source: session.source,
   };
   await persistLearningProgress(session.source);
   await db.deleteSetting("activeMemorize").catch(() => {});
@@ -4523,6 +4555,15 @@ async function undoQuizAnswer() {
     ...(Array.isArray(previous.options) ? { options: previous.options } : {}),
   };
   round.feedback = null;
+  if (round.wordbookId === "local") {
+    const updated = await db.reverseLastWordAnswer(previous.key);
+    if (updated) {
+      state.wordMap.set(updated.key, updated);
+      round.wordSnapshot[updated.key] = updated;
+      const index = state.words.findIndex((item) => item.key === updated.key);
+      if (index >= 0) state.words[index] = updated;
+    }
+  }
   state.renderedQuestionToken = "";
   await persistActiveRound();
   renderQuiz();
@@ -6179,6 +6220,7 @@ function bindEvents() {
   });
   elements.endMemorizeButton.addEventListener("click", endMemorizeSessionEarly);
   elements.memoryAgainButton.addEventListener("click", startMemorizeSession);
+  elements.memoryTestButton.addEventListener("click", startMemoryBatchTest);
   elements.startQuizButton.addEventListener("click", startRegularRound);
   elements.quickStartButton.addEventListener("click", () => {
     elements.quizMode.value = "choice";

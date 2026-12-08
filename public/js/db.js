@@ -156,6 +156,16 @@ export async function updateWordAfterAnswer(key, isCorrect, { silent = false } =
   const word = await requestToPromise(store.get(key));
   if (word) {
     const now = Date.now();
+    const previousState = {
+      correctCount: word.correctCount,
+      wrongCount: word.wrongCount,
+      correctStreak: word.correctStreak,
+      wrongStreak: word.wrongStreak,
+      lastReviewedAt: word.lastReviewedAt,
+      nextReviewAt: word.nextReviewAt,
+      reviewIntervalDays: word.reviewIntervalDays,
+      lastResult: word.lastResult,
+    };
     word.correctCount = Number(word.correctCount || 0) + (isCorrect ? 1 : 0);
     word.wrongCount = Number(word.wrongCount || 0) + (isCorrect ? 0 : 1);
     const schedule = nextQuizReview(word, isCorrect, now);
@@ -167,7 +177,7 @@ export async function updateWordAfterAnswer(key, isCorrect, { silent = false } =
     word.reviewIntervalDays = schedule.intervalDays;
     word.answerHistory = [
       ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
-      { correct: Boolean(isCorrect), answeredAt: now },
+      { correct: Boolean(isCorrect), answeredAt: now, previousState },
     ].slice(-40);
     word.updatedAt = now;
     store.put(word);
@@ -184,6 +194,16 @@ export async function updateWordAfterReview(key, rating, { silent = false } = {}
   const word = await requestToPromise(store.get(key));
   if (word) {
     const now = Date.now();
+    const previousState = {
+      correctCount: word.correctCount,
+      wrongCount: word.wrongCount,
+      correctStreak: word.correctStreak,
+      wrongStreak: word.wrongStreak,
+      lastReviewedAt: word.lastReviewedAt,
+      nextReviewAt: word.nextReviewAt,
+      reviewIntervalDays: word.reviewIntervalDays,
+      lastResult: word.lastResult,
+    };
     const normalizedRating = [0, 1, 2].includes(Number(rating)) ? Number(rating) : 0;
     if (normalizedRating === 2) {
       const schedule = nextQuizReview(word, true, now);
@@ -211,10 +231,30 @@ export async function updateWordAfterReview(key, rating, { silent = false } = {}
     word.lastReviewedAt = now;
     word.answerHistory = [
       ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
-      { reviewRating: normalizedRating, answeredAt: now },
+      { reviewRating: normalizedRating, answeredAt: now, previousState },
     ].slice(-40);
     word.updatedAt = now;
     store.put(word);
+  }
+  await transactionDone(transaction);
+  if (word && !silent) emitDataChange(WORDS, [key]);
+  return word;
+}
+
+export async function reverseLastWordAnswer(key, { silent = false } = {}) {
+  const db = await openDatabase();
+  const transaction = db.transaction(WORDS, "readwrite");
+  const store = transaction.objectStore(WORDS);
+  const word = await requestToPromise(store.get(key));
+  if (word && Array.isArray(word.answerHistory) && word.answerHistory.length) {
+    const history = [...word.answerHistory];
+    const last = history.pop();
+    if (last?.previousState) {
+      Object.assign(word, last.previousState);
+      word.answerHistory = history;
+      word.updatedAt = Date.now();
+      store.put(word);
+    }
   }
   await transactionDone(transaction);
   if (word && !silent) emitDataChange(WORDS, [key]);

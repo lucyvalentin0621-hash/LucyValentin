@@ -1057,6 +1057,11 @@ try {
   await page.locator("#answerFeedback").waitFor({ state: "visible" });
   assert.match(await page.locator("#feedbackTitle").textContent(), /正确|选择正确/);
   assert.equal(await page.locator("#feedbackDetails").isVisible(), true);
+  await page.locator("#quizUndoButton").click();
+  await page.locator("#answerFeedback").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#answerChoices .answer-choice").count(), 4);
+  await page.locator("#answerChoices .answer-choice").nth(choiceIndex).click();
+  await page.locator("#answerFeedback").waitFor({ state: "visible" });
   page.once("dialog", (dialog) => dialog.accept());
   await page.locator("#endRoundButton").click();
   await page.locator("#roundResult").waitFor({ state: "visible" });
