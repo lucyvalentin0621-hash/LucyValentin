@@ -89,6 +89,10 @@ function aiResponseError(data, status) {
     AI_RATE_LIMITED: "AI 服务当前限流，请稍后重试。",
     AI_TIMEOUT: "AI 识别超时，请稍后重试。",
     AI_NOT_CONFIGURED: "AI 服务尚未完成服务端配置。",
+    AI_AUTH_FAILED: "AI 服务密钥无效或已被撤销，请管理员更新 AI_API_KEY。",
+    AI_MODEL_UNAVAILABLE: "服务端配置的模型名称不可用，请管理员检查 AI_MODEL。",
+    AI_PROVIDER_UNREACHABLE: "AI 模型服务不可达，请检查服务地址和网络。",
+    AI_PROVIDER_TIMEOUT: "AI 模型服务检查超时，请稍后重试。",
     AI_INVALID_JSON: "AI 返回内容无法识别，已自动重试。",
     INVALID_INPUT: "词条格式不符合识别要求。",
     METHOD_NOT_ALLOWED: "AI 服务版本过旧，健康检查接口尚未部署。",
@@ -460,7 +464,7 @@ export class CloudService {
       timeoutMs: 10_000,
     };
     const response = this.signedIn
-      ? await this.authRest("/functions/v1/recognize", healthOptions)
+      ? await this.authRest("/functions/v1/recognize?probe=1", healthOptions)
       : await this.request(
           `${this.config.supabaseUrl}/functions/v1/recognize`,
           {

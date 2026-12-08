@@ -1089,7 +1089,9 @@ async function fetchHealth() {
     const data = await state.cloud.healthCheck();
     state.aiHealth = data;
     state.aiConfigured = Boolean(data.aiConfigured);
-    state.aiHealthError = data.aiConfigured ? "" : "AI 服务尚未配置。";
+    state.aiHealthError =
+      data.error?.message ||
+      (data.aiConfigured ? "" : "AI 服务尚未配置。");
     state.healthError = false;
     const reportedBatchSize = state.cloud.signedIn
       ? data.batchSize
@@ -1245,6 +1247,8 @@ function updateAIAccessUI() {
     elements.aiAccessHint.textContent = "登录后可用";
   } else if (state.aiHealth?.authorized === false) {
     elements.aiAccessHint.textContent = "当前账号无 AI 权限";
+  } else if (state.aiHealth?.error?.message) {
+    elements.aiAccessHint.textContent = state.aiHealth.error.message;
   } else if (Number(state.aiHealth?.quota?.remaining) === 0) {
     elements.aiAccessHint.textContent = "今日 AI 额度已用完";
   } else if (state.aiHealth?.aiAvailable === false) {
@@ -1264,6 +1268,8 @@ function updateAIAccessUI() {
       ? "请先登录指定账号"
       : state.aiHealth?.authorized === false
         ? "当前账号没有 AI 使用权限"
+        : state.aiHealth?.error?.message
+          ? state.aiHealth.error.message
         : Number(state.aiHealth?.quota?.remaining) === 0
           ? "今天的 AI 额度已用完"
     : !state.settings.aiEnabled

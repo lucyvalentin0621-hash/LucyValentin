@@ -163,11 +163,30 @@ async function healthResponse(request: Request) {
   }
   const used = Number(usage?.request_count || 0);
   const remaining = Math.max(0, dailyLimit - used);
+  const shouldProbe = new URL(request.url).searchParams.get("probe") === "1";
+  const provider = shouldProbe
+    ? await probeProviderConfig()
+    : { providerVerified: false, error: null };
+  if (provider.error) {
+    return jsonResponse(request, 200, {
+      ...base,
+      authenticated: true,
+      authorized: true,
+      aiAvailable: false,
+      providerVerified: false,
+      quota: { used, remaining, limit: dailyLimit },
+      error: provider.error,
+    });
+  }
   return jsonResponse(request, 200, {
     ...base,
     authenticated: true,
     authorized: true,
-    aiAvailable: base.aiConfigured && remaining > 0,
+    aiAvailable:
+      base.aiConfigured &&
+      remaining > 0 &&
+      (!shouldProbe || provider.providerVerified),
+    providerVerified: provider.providerVerified,
     quota: { used, remaining, limit: dailyLimit },
     ...(remaining <= 0
       ? {
@@ -234,6 +253,96 @@ function validateAIJson(content: string, words: string[]) {
   return { items };
 }
 
+function providerEndpoints() {
+  const configured = (Deno.env.get("AI_BASE_URL") || "").replace(/\/+$/, "");
+  const chat = /\/chat\/completions$/i.test(configured)
+    ? configured
+    : `${configured}/chat/completions`;
+  const root = configured.replace(/\/chat\/completions$/i, "");
+  return {
+    configured,
+    chat,
+    models: root ? `${root}/models` : "",
+  };
+}
+
+function sanitizeProviderMessage(value: unknown) {
+  return String(value || "")
+    .replace(/sk-[A-Za-z0-9_.*-]+/g, "[密钥已隐藏]")
+    .replace(/\bBearer\s+\S+/gi, "Bearer [已隐藏]")
+    .slice(0, 200);
+}
+
+async function probeProviderConfig() {
+  const { configured, models } = providerEndpoints();
+  const apiKey = Deno.env.get("AI_API_KEY") || "";
+  const model = Deno.env.get("AI_MODEL") || "";
+  if (!configured || !apiKey || !model) {
+    return {
+      providerVerified: false,
+      error: {
+        code: "AI_NOT_CONFIGURED",
+        message: "AI 服务地址、密钥或模型名称尚未完整配置。",
+      },
+    };
+  }
+  try {
+    const response = await fetch(models, {
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+    if (response.status === 401 || response.status === 403) {
+      return {
+        providerVerified: false,
+        error: {
+          code: "AI_AUTH_FAILED",
+          message: "AI 服务密钥无效或已被撤销，请管理员更新 AI_API_KEY。",
+        },
+      };
+    }
+    if (!response.ok) {
+      return {
+        providerVerified: false,
+        error: {
+          code: "AI_PROVIDER_UNREACHABLE",
+          message: `AI 服务配置检查失败（HTTP ${response.status}）。`,
+        },
+      };
+    }
+    const payload = await response.json().catch(() => null);
+    const modelIds = Array.isArray(payload?.data)
+      ? payload.data.map((item: { id?: unknown }) => String(item?.id || ""))
+      : [];
+    if (modelIds.length && !modelIds.includes(model)) {
+      return {
+        providerVerified: false,
+        error: {
+          code: "AI_MODEL_UNAVAILABLE",
+          message: "服务端配置的模型名称不可用，请管理员检查 AI_MODEL。",
+        },
+      };
+    }
+    return { providerVerified: true, error: null };
+  } catch (error) {
+    return {
+      providerVerified: false,
+      error: {
+        code:
+          error instanceof DOMException && error.name === "TimeoutError"
+            ? "AI_PROVIDER_TIMEOUT"
+            : "AI_PROVIDER_UNREACHABLE",
+        message:
+          error instanceof DOMException && error.name === "TimeoutError"
+            ? "AI 模型服务检查超时。"
+            : "AI 模型服务不可达，请检查服务地址和网络。",
+      },
+    };
+  }
+}
+
 async function callAI(words: string[]) {
   const baseUrl = (Deno.env.get("AI_BASE_URL") || "").replace(/\/+$/, "");
   const apiKey = Deno.env.get("AI_API_KEY") || "";
@@ -244,9 +353,7 @@ async function callAI(words: string[]) {
       status: 503,
     });
   }
-  const endpoint = /\/chat\/completions$/i.test(baseUrl)
-    ? baseUrl
-    : `${baseUrl}/chat/completions`;
+  const endpoint = providerEndpoints().chat;
   const timeout = parseInteger(
     Deno.env.get("AI_TIMEOUT_MS"),
     DEFAULT_MODEL_TIMEOUT_MS,
@@ -278,10 +385,25 @@ async function callAI(words: string[]) {
     });
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
-        throw Object.assign(new Error("AI 服务鉴权失败，请检查服务端密钥。"), {
+      const providerMessage = sanitizeProviderMessage(
+        (data as { error?: { message?: string } })?.error?.message,
+      );
+      if (
+        response.status === 401 ||
+        response.status === 403 ||
+        /incorrect api key|invalid api key|authentication|unauthorized/i.test(
+          providerMessage,
+        )
+      ) {
+        throw Object.assign(new Error("AI 服务密钥无效或已被撤销，请管理员更新 AI_API_KEY。"), {
           status: 503,
           code: "AI_AUTH_FAILED",
+        });
+      }
+      if (/model.*(?:not found|does not exist|unavailable)|invalid model/i.test(providerMessage)) {
+        throw Object.assign(new Error("服务端配置的模型名称不可用，请管理员检查 AI_MODEL。"), {
+          status: 503,
+          code: "AI_MODEL_UNAVAILABLE",
         });
       }
       if (response.status === 429) {
@@ -298,7 +420,7 @@ async function callAI(words: string[]) {
       }
       throw Object.assign(
         new Error(
-          (data as { error?: { message?: string } })?.error?.message?.slice(0, 180) ||
+          providerMessage ||
             `AI 服务请求失败（HTTP ${response.status}）。`,
         ),
         { status: 502, code: "AI_PROVIDER_ERROR" },
