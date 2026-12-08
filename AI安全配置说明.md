@@ -7,7 +7,7 @@
 - 登录用户的令牌无效时会返回明确的登录失效状态，前端会先自动刷新令牌。
 - 未登录设备不能调用 AI；函数对 POST 请求强制要求有效 JWT。
 - Edge Function 在平台层使用 `verify_jwt = false`，只为开放无需登录的 GET 健康检查和 CORS 预检；AI POST 仍会在函数内部严格验证 JWT。
-- `AI_ALLOWED_EMAILS` 可进一步把 AI 权限限制到明确邮箱。
+- 管理员关闭 Supabase 自助注册后，只有管理员创建的账号可以登录和使用 AI。
 - 每个用户按天记录使用额度，默认每天最多 30 次函数请求。
 - 服务端密钥不会返回给浏览器，页面日志也不记录密钥。
 - `APP_ORIGIN` / `APP_ALLOWED_ORIGINS` 限制允许调用函数的网站来源。
@@ -61,14 +61,6 @@ AI_API_KEY=你的真实AI密钥
 AI_MODEL=你的模型名称
 ```
 
-### 允许调用 AI 的邮箱
-
-```text
-AI_ALLOWED_EMAILS=your@email.com,another@email.com
-```
-
-多个邮箱用英文逗号分隔。只填写你允许使用 AI 的账号。
-
 ### 网站来源
 
 ```text
@@ -93,7 +85,7 @@ AI_TIMEOUT_MS=25000
 
 ## 四、网页使用
 
-1. 可以直接使用，也可以登录指定账号。
+1. 使用管理员创建的有效账号登录。
 2. 在“中英文批量录入”区域打开 `AI 辅助释义` 开关。
 3. 在输入框中只填写纯英文：
 
@@ -120,10 +112,6 @@ Edge Function 名称不是 `recognize`，或者还没有部署。
 ### 提示 AI 未配置
 
 检查 `AI_BASE_URL`、`AI_API_KEY`、`AI_MODEL` 是否都已保存到 Edge Function Secrets。
-
-### 提示当前账号未获得 AI 权限
-
-检查 `AI_ALLOWED_EMAILS` 是否包含登录邮箱。
 
 ### 提示额度检查失败
 

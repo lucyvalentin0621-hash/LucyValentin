@@ -140,25 +140,6 @@ async function healthResponse(request: Request) {
       error: { code: "INVALID_SESSION", message: "登录已过期，请重新登录。" },
     });
   }
-  const allowedEmails = (Deno.env.get("AI_ALLOWED_EMAILS") || "")
-    .split(",")
-    .map((email) => email.trim().toLowerCase())
-    .filter(Boolean);
-  const authorized =
-    allowedEmails.length === 0 ||
-    allowedEmails.includes(String(authData.user.email || "").toLowerCase());
-  if (!authorized) {
-    return jsonResponse(request, 200, {
-      ...base,
-      authenticated: true,
-      authorized: false,
-      aiAvailable: false,
-      error: {
-        code: "AI_NOT_ALLOWED",
-        message: "当前账号未获得 AI 使用权限。",
-      },
-    });
-  }
   const dailyLimit = parseInteger(
     Deno.env.get("AI_DAILY_LIMIT"),
     DEFAULT_DAILY_LIMIT,
@@ -408,18 +389,6 @@ Deno.serve(async (request) => {
         });
       }
 
-      const allowedEmails = (Deno.env.get("AI_ALLOWED_EMAILS") || "")
-        .split(",")
-        .map((email) => email.trim().toLowerCase())
-        .filter(Boolean);
-      if (
-        allowedEmails.length > 0 &&
-        !allowedEmails.includes(String(user.email || "").toLowerCase())
-      ) {
-        return jsonResponse(request, 403, {
-          error: { code: "AI_NOT_ALLOWED", message: "当前账号未获得 AI 使用权限。" },
-        });
-      }
     }
 
     const body = await request.json().catch(() => null);
