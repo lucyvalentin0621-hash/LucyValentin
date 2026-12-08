@@ -78,10 +78,14 @@
                 <span>当前分组</span>
                 <strong id="homeGroupLabel">全部分组</strong>
               </div>
-              <div>
-                <span>今日已学</span>
-                <strong id="homeTodayLearned">0</strong>
-              </div>
+              <button class="home-metric-button" id="homeLearnCard" type="button">
+                <span>Learn 新学</span>
+                <strong id="homeLearnCount">0</strong>
+              </button>
+              <button class="home-metric-button" id="homeReviewCard" type="button">
+                <span>Review 复习</span>
+                <strong id="homeReviewCount">0</strong>
+              </button>
               <div>
                 <span>连续学习</span>
                 <strong id="homeStreak">0 天</strong>
@@ -594,6 +598,21 @@
                 <span id="quizModeLabel"></span>
                 <span id="quizProgressLabel"></span>
               </div>
+              <div class="quiz-word-tools" aria-label="单词工具">
+                <button class="memory-mark-button" id="quizUndoButton" type="button">↶ 撤销</button>
+                <button class="memory-mark-button" id="quizStarButton" type="button">☆ 星标</button>
+                <button class="memory-mark-button" id="quizSpellingButton" type="button">abc 拼写</button>
+                <button class="memory-mark-button" id="quizFamiliarButton" type="button">熟 熟悉</button>
+                <details class="quiz-more-menu">
+                  <summary>更多</summary>
+                  <div>
+                    <button type="button" id="quizReplayMenuButton">重新播放</button>
+                    <button type="button" id="quizReportButton">报告错误</button>
+                    <button type="button" id="quizSkipMenuButton">跳过本题</button>
+                    <button type="button" id="quizBackGroupMenuButton">返回分组</button>
+                  </div>
+                </details>
+              </div>
               <div class="quiz-step-progress">
                 <span id="quizStepProgress"></span>
               </div>
@@ -612,6 +631,11 @@
                   <button class="button button-small button-quiet" type="button" data-quiz-rate="1">1×</button>
                   <input id="quizSpeechRate" type="range" min="0.5" max="1.5" step="0.05" value="0.75" aria-label="答题语速" />
                   <button class="button button-small button-secondary" id="slowReplayButton" type="button">慢速再听</button>
+                </div>
+                <div class="review-rating-controls" id="reviewRatingControls" hidden>
+                  <button type="button" data-review-rating="2"><strong>认识</strong><span>瞬间想起词义</span></button>
+                  <button type="button" data-review-rating="1"><strong>模糊</strong><span>思考后想起</span></button>
+                  <button type="button" data-review-rating="0"><strong>忘记了</strong><span>尽快再次复习</span></button>
                 </div>
                 <div class="answer-choices" id="answerChoices" hidden></div>
                 <div class="choice-skip-row" id="choiceSkipRow" hidden>
@@ -646,9 +670,14 @@
                 </div>
                 <div class="feedback-answer" id="feedbackAnswer"></div>
                 <div class="feedback-details" id="feedbackDetails"></div>
-                <button class="button button-primary next-question-button" id="nextQuestionButton" type="button">
-                  下一题
-                </button>
+                <div class="feedback-actions">
+                  <button class="button button-primary next-question-button" id="nextQuestionButton" type="button">
+                    下一题
+                  </button>
+                  <button class="button button-quiet" id="feedbackAgainButton" type="button">
+                    记错了
+                  </button>
+                </div>
               </div>
 
               <div class="quiz-toolbar">

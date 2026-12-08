@@ -1044,10 +1044,12 @@ try {
   const restoredLabels = await page
     .locator("#answerChoices .answer-choice-label")
     .allTextContents();
-  const choiceAnswer = choiceKicker.includes("选拼写")
+  const chooseEnglishOption =
+    choiceKicker.includes("选拼写") || choiceKicker.includes("选英文");
+  const choiceAnswer = chooseEnglishOption
     ? choiceWord
     : WORDS[choiceWord].meanings.join("；");
-  const choiceIndex = choiceKicker.includes("选拼写")
+  const choiceIndex = chooseEnglishOption
     ? restoredLabels.findIndex((label) => label.toLowerCase() === choiceAnswer)
     : restoredLabels.indexOf(choiceAnswer);
   assert.ok(choiceIndex >= 0, `Missing correct option: ${choiceAnswer}`);

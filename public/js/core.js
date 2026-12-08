@@ -172,6 +172,7 @@ export function secureRandom() {
 }
 
 export function chooseQuestionType(mode, randomFn = secureRandom) {
+  if (mode === "review") return "review-recall";
   if (mode === "choice") {
     const types = [
       "choice-en-zh",

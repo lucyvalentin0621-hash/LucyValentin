@@ -177,6 +177,50 @@ export async function updateWordAfterAnswer(key, isCorrect, { silent = false } =
   return word;
 }
 
+export async function updateWordAfterReview(key, rating, { silent = false } = {}) {
+  const db = await openDatabase();
+  const transaction = db.transaction(WORDS, "readwrite");
+  const store = transaction.objectStore(WORDS);
+  const word = await requestToPromise(store.get(key));
+  if (word) {
+    const now = Date.now();
+    const normalizedRating = [0, 1, 2].includes(Number(rating)) ? Number(rating) : 0;
+    if (normalizedRating === 2) {
+      const schedule = nextQuizReview(word, true, now);
+      word.correctCount = Number(word.correctCount || 0) + 1;
+      word.correctStreak = schedule.correctStreak;
+      word.wrongStreak = 0;
+      word.nextReviewAt = schedule.nextReviewAt;
+      word.reviewIntervalDays = schedule.intervalDays;
+      word.lastResult = "correct";
+    } else if (normalizedRating === 1) {
+      word.correctStreak = 0;
+      word.wrongStreak = 0;
+      word.nextReviewAt = now + 86_400_000;
+      word.reviewIntervalDays = 1;
+      word.lastResult = "hard";
+    } else {
+      const schedule = nextQuizReview(word, false, now);
+      word.wrongCount = Number(word.wrongCount || 0) + 1;
+      word.correctStreak = 0;
+      word.wrongStreak = schedule.wrongStreak;
+      word.nextReviewAt = schedule.nextReviewAt;
+      word.reviewIntervalDays = schedule.intervalDays;
+      word.lastResult = "wrong";
+    }
+    word.lastReviewedAt = now;
+    word.answerHistory = [
+      ...(Array.isArray(word.answerHistory) ? word.answerHistory : []),
+      { reviewRating: normalizedRating, answeredAt: now },
+    ].slice(-40);
+    word.updatedAt = now;
+    store.put(word);
+  }
+  await transactionDone(transaction);
+  if (word && !silent) emitDataChange(WORDS, [key]);
+  return word;
+}
+
 export async function getAllSessions(limit = 20) {
   const db = await openDatabase();
   const transaction = db.transaction(SESSIONS, "readonly");

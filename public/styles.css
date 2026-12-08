@@ -3679,19 +3679,31 @@ select:focus {
 
 .home-progress {
   display: grid;
-  grid-template-columns: minmax(150px, 1.4fr) repeat(2, minmax(110px, 0.8fr));
+  grid-template-columns: minmax(150px, 1.4fr) repeat(3, minmax(110px, 0.8fr));
   gap: 8px;
   max-width: 650px;
   margin-bottom: 16px;
 }
 
-.home-progress div {
+.home-progress div,
+.home-metric-button {
   min-width: 0;
   padding: 12px 15px;
+  color: inherit;
+  text-align: left;
   background: rgba(255, 255, 255, 0.82);
   border: 1px solid rgba(29, 54, 66, 0.12);
   border-radius: 13px;
   backdrop-filter: blur(12px);
+}
+
+.home-metric-button {
+  cursor: pointer;
+}
+
+.home-metric-button:hover,
+.home-metric-button:focus-visible {
+  border-color: var(--theme-accent);
 }
 
 .home-progress span,
@@ -8085,4 +8097,128 @@ body[data-view="home"] .more-nav {
   line-height: 1.6;
   background: color-mix(in srgb, var(--theme-card) 90%, transparent);
   border-radius: 12px;
+}
+
+.review-rating-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.review-rating-controls button {
+  display: grid;
+  gap: 5px;
+  min-height: 72px;
+  padding: 12px 10px;
+  color: var(--theme-text);
+  text-align: center;
+  cursor: pointer;
+  background: color-mix(in srgb, var(--theme-card) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 14%, transparent);
+  border-top: 4px solid var(--theme-accent);
+  border-radius: 14px;
+}
+
+.review-rating-controls button:nth-child(1) {
+  border-top-color: #37795a;
+}
+
+.review-rating-controls button:nth-child(2) {
+  border-top-color: #a17a25;
+}
+
+.review-rating-controls button:nth-child(3) {
+  border-top-color: #a44a44;
+}
+
+.review-rating-controls strong {
+  color: var(--theme-title);
+  font-size: 17px;
+}
+
+.review-rating-controls span {
+  color: var(--theme-muted);
+  font-size: 14px;
+}
+
+.quiz-word-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  align-items: center;
+  margin: 10px 0 12px;
+}
+
+.quiz-word-tools .memory-mark-button {
+  min-height: 44px;
+}
+
+.quiz-more-menu {
+  position: relative;
+}
+
+.quiz-more-menu summary {
+  min-height: 44px;
+  padding: 10px 12px;
+  color: var(--theme-text);
+  cursor: pointer;
+  list-style: none;
+  background: color-mix(in srgb, var(--theme-card) 94%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 14%, transparent);
+  border-radius: 10px;
+}
+
+.quiz-more-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.quiz-more-menu > div {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 30;
+  display: grid;
+  min-width: 160px;
+  padding: 7px;
+  background: var(--theme-card);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 14%, transparent);
+  border-radius: 12px;
+  box-shadow: 0 14px 32px rgba(20, 35, 42, 0.2);
+}
+
+.quiz-more-menu > div button {
+  min-height: 44px;
+  padding: 9px 10px;
+  color: var(--theme-text);
+  text-align: left;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+}
+
+.quiz-more-menu > div button:hover,
+.quiz-more-menu > div button:focus-visible {
+  background: color-mix(in srgb, var(--theme-accent) 10%, transparent);
+}
+
+.feedback-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+@media (max-width: 820px) {
+  .feedback-actions {
+    position: sticky;
+    bottom: calc(82px + env(safe-area-inset-bottom));
+    z-index: 8;
+    padding: 10px;
+    background: color-mix(in srgb, var(--theme-card) 96%, transparent);
+    border-radius: 14px;
+    box-shadow: 0 8px 24px rgba(18, 35, 42, 0.16);
+  }
 }

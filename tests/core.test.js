@@ -259,6 +259,7 @@ test("choice mode creates four options with one unambiguous answer", () => {
     1,
   );
   assert.equal(chooseQuestionType("choice", () => 0.1), "choice-en-zh");
+  assert.equal(chooseQuestionType("review", () => 0.1), "review-recall");
 });
 
 test("quiz review intervals follow wrong and correct streaks", () => {

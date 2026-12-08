@@ -62,6 +62,7 @@ const DEFAULT_SETTINGS = {
 
 const MODE_LABELS = {
   choice: "四选一学习",
+  review: "回想复习",
   "zh-en": "中文释义 → 英文拼写",
   audio: "听音拼写",
   "en-zh": "英文 → 中文意思",
@@ -69,6 +70,7 @@ const MODE_LABELS = {
 };
 
 const QUESTION_LABELS = {
+  "review-recall": "先回想词义，再评价记忆程度",
   "choice-en-zh": "看英文，选中文",
   "choice-zh-en": "看中文，选英文",
   "choice-audio-zh": "听读音，选释义",
@@ -214,7 +216,10 @@ const elements = {
   heroArt: $(".hero-art"),
   homeGreeting: $("#homeGreeting"),
   homeGroupLabel: $("#homeGroupLabel"),
-  homeTodayLearned: $("#homeTodayLearned"),
+  homeLearnCard: $("#homeLearnCard"),
+  homeReviewCard: $("#homeReviewCard"),
+  homeLearnCount: $("#homeLearnCount"),
+  homeReviewCount: $("#homeReviewCount"),
   homeStreak: $("#homeStreak"),
   startLearningButton: $("#startLearningButton"),
   chooseGroupButton: $("#chooseGroupButton"),
@@ -333,6 +338,14 @@ const elements = {
   roundResult: $("#roundResult"),
   quizModeLabel: $("#quizModeLabel"),
   quizProgressLabel: $("#quizProgressLabel"),
+  quizUndoButton: $("#quizUndoButton"),
+  quizStarButton: $("#quizStarButton"),
+  quizSpellingButton: $("#quizSpellingButton"),
+  quizFamiliarButton: $("#quizFamiliarButton"),
+  quizReplayMenuButton: $("#quizReplayMenuButton"),
+  quizReportButton: $("#quizReportButton"),
+  quizSkipMenuButton: $("#quizSkipMenuButton"),
+  quizBackGroupMenuButton: $("#quizBackGroupMenuButton"),
   quizStepProgress: $("#quizStepProgress"),
   questionKicker: $("#questionKicker"),
   questionPrompt: $("#questionPrompt"),
@@ -343,6 +356,7 @@ const elements = {
   quizSpeechRate: $("#quizSpeechRate"),
   slowReplayButton: $("#slowReplayButton"),
   answerChoices: $("#answerChoices"),
+  reviewRatingControls: $("#reviewRatingControls"),
   choiceSkipRow: $("#choiceSkipRow"),
   choiceSkipButton: $("#choiceSkipButton"),
   answerForm: $("#answerForm"),
@@ -356,6 +370,7 @@ const elements = {
   feedbackAnswer: $("#feedbackAnswer"),
   feedbackDetails: $("#feedbackDetails"),
   nextQuestionButton: $("#nextQuestionButton"),
+  feedbackAgainButton: $("#feedbackAgainButton"),
   endRoundButton: $("#endRoundButton"),
   resultAccuracy: $("#resultAccuracy"),
   resultTotal: $("#resultTotal"),
@@ -2191,7 +2206,16 @@ function renderHome() {
         ? "Good afternoon. Take one word at a time."
         : "Good evening. End the day with a few words.";
   elements.homeGroupLabel.textContent = selectedQuizScopeLabel();
-  elements.homeTodayLearned.textContent = String(todayLearnedKeys().size);
+  const homeReadyWords = eligibleQuizWords(state.words).filter(
+    (word) =>
+      !state.wordMarks.local?.[word.key]?.familiar && wordMatchesQuizScope(word)
+  );
+  elements.homeLearnCount.textContent = String(
+    studyPhaseWords(homeReadyWords, "new").length
+  );
+  elements.homeReviewCount.textContent = String(
+    studyPhaseWords(homeReadyWords, "review").length
+  );
   const streak = checkinStreak(state.settings.checkinDates || []);
   elements.homeStreak.textContent = `${streak} 天`;
   elements.startLearningButton.textContent = state.round
@@ -3772,6 +3796,7 @@ async function toggleWordMark(source, key, field) {
   renderLibrary();
   renderSharedLibrary();
   renderMemorize();
+  if (state.round) renderQuiz();
   updateQuizPoolCount();
   updateMemorizeOverview().catch(() => {});
   if (state.memorizeSession?.source === source && state.memorizeSession.current?.key === key) {
@@ -4369,7 +4394,9 @@ async function startRegularRound() {
     }
   }
   const roundMode =
-    phase === "new" && state.settings.mode === "choice"
+    phase === "review"
+      ? "review"
+      : phase === "new" && state.settings.mode === "choice"
       ? "choice"
       : state.settings.mode;
   const label = phase === "new" ? "new-learn" : phase === "review" ? "due-review" : "wrong-drill";
@@ -4466,6 +4493,73 @@ function isChoiceQuestion(type) {
 
 function isAudioQuestion(type) {
   return type === "audio" || type.startsWith("choice-audio-");
+}
+
+function updateQuizWordTools(round, word) {
+  const key = round?.feedback?.word?.key || word?.key || "";
+  const source = round?.wordbookId || "local";
+  const marks = state.wordMarks[source]?.[key] || {};
+  elements.quizUndoButton.disabled = !round?.history?.length;
+  elements.quizStarButton.classList.toggle("is-active", Boolean(marks.starred));
+  elements.quizStarButton.textContent = marks.starred ? "★ 已星标" : "☆ 星标";
+  elements.quizFamiliarButton.classList.toggle("is-active", Boolean(marks.familiar));
+  elements.quizFamiliarButton.textContent = marks.familiar ? "熟 已熟悉" : "熟 熟悉";
+  elements.quizSpellingButton.disabled = !word;
+  elements.quizReplayMenuButton.disabled = !word;
+  elements.quizReportButton.disabled = !word;
+  elements.quizSkipMenuButton.disabled = Boolean(round?.feedback);
+}
+
+async function undoQuizAnswer() {
+  const round = state.round;
+  if (!round?.history?.length) return;
+  const previous = round.history.pop();
+  if (!round.feedback && round.current) {
+    round.pending.unshift(round.current);
+  }
+  round.current = {
+    key: previous.key,
+    type: previous.type,
+    ...(Array.isArray(previous.options) ? { options: previous.options } : {}),
+  };
+  round.feedback = null;
+  state.renderedQuestionToken = "";
+  await persistActiveRound();
+  renderQuiz();
+}
+
+async function toggleQuizSpellingMode() {
+  const round = state.round;
+  const currentType = round?.current?.type;
+  if (!currentType) return;
+  const map = {
+    "choice-en-zh": "en-zh",
+    "choice-zh-en": "zh-en",
+    "choice-audio-zh": "audio",
+    "choice-audio-spelling": "audio",
+  };
+  round.current.type = map[currentType] || currentType;
+  round.feedback = null;
+  await persistActiveRound();
+  renderQuiz();
+  elements.answerInput.focus();
+}
+
+async function reportCurrentWord() {
+  const word = state.round?.feedback?.word || currentRoundWord();
+  if (!word) return;
+  const reports = await db.getSetting("wordReports", []);
+  const next = [
+    ...(Array.isArray(reports) ? reports : []),
+    {
+      key: word.key,
+      word: word.word,
+      meanings: word.meanings,
+      reportedAt: Date.now(),
+    },
+  ].slice(-100);
+  await db.setSetting("wordReports", next);
+  toast("问题已记录在本机，可从备份中保留。");
 }
 
 function choicePrimaryCandidates(round, word) {
@@ -4593,6 +4687,82 @@ async function submitChoiceAnswer(option) {
   renderStats();
 }
 
+async function submitReviewRating(rating) {
+  const round = state.round;
+  if (!round?.current || round.feedback) return;
+  const word = currentRoundWord();
+  if (!word) {
+    await reconcileActiveRound();
+    return;
+  }
+  const normalizedRating = [0, 1, 2].includes(Number(rating)) ? Number(rating) : 0;
+  const correct = normalizedRating > 0;
+  const feedback = {
+    correct,
+    skipped: false,
+    matchType: "review",
+    reviewRating: normalizedRating,
+    matchedMeaning: "",
+    type: round.current.type,
+    userAnswer: ["忘记了", "模糊", "认识"][normalizedRating],
+    word: {
+      key: word.key,
+      word: word.word,
+      meanings: [...word.meanings],
+      partOfSpeech: word.partOfSpeech || "",
+      phonetic: word.phonetic || "",
+      synonyms: [...(word.synonyms || [])],
+      derivatives: [...(word.derivatives || [])],
+      example: word.example ? { ...word.example } : null,
+    },
+  };
+  round.feedback = feedback;
+  round.history.push({
+    ...feedback.word,
+    type: round.current.type,
+    reviewRating: normalizedRating,
+    correct,
+    skipped: false,
+    matchType: "review",
+    userAnswer: feedback.userAnswer,
+    answeredAt: Date.now(),
+  });
+  if (round.wordbookId === "local") {
+    const updated = await db.updateWordAfterReview(word.key, normalizedRating);
+    if (updated) {
+      state.wordMap.set(updated.key, updated);
+      round.wordSnapshot[updated.key] = updated;
+      const index = state.words.findIndex((item) => item.key === updated.key);
+      if (index >= 0) state.words[index] = updated;
+    }
+  }
+  if (correct) speakWord(word.word, { quiet: true });
+  await persistActiveRound();
+  renderQuiz();
+  renderStats();
+}
+
+async function markCurrentWordForgottenAgain() {
+  const round = state.round;
+  const word = round?.feedback?.word || currentRoundWord();
+  if (!round || !word) return;
+  if (!round.pending.some((item) => item.key === word.key)) {
+    round.pending.push({
+      key: word.key,
+      type: chooseQuestionType(round.mode),
+    });
+  }
+  if (round.wordbookId === "local") {
+    const updated = await db.updateWordAfterReview(word.key, 0);
+    if (updated) {
+      state.wordMap.set(updated.key, updated);
+      round.wordSnapshot[updated.key] = updated;
+    }
+  }
+  await persistActiveRound();
+  toast("已记为记错，本轮后半段会再次出现。");
+}
+
 function renderFeedbackDetails(feedback) {
   clearElement(elements.feedbackDetails);
   const word = feedback.word || {};
@@ -4649,6 +4819,7 @@ function renderQuiz() {
   }
   const round = state.round;
   const word = round.feedback?.word || currentRoundWord();
+  updateQuizWordTools(round, word);
   if (!round.current || !word) {
     elements.quizCard.hidden = true;
     return;
@@ -4679,6 +4850,7 @@ function renderQuiz() {
   clearElement(elements.questionPrompt);
   elements.audioControls.hidden = true;
   elements.quizSpeedControls.hidden = true;
+  elements.reviewRatingControls.hidden = true;
   elements.answerChoices.hidden = true;
   elements.choiceSkipRow.hidden = true;
   elements.questionKicker.textContent = QUESTION_LABELS[questionType];
@@ -4697,12 +4869,17 @@ function renderQuiz() {
     elements.quizSpeedControls.hidden = false;
   } else if (
     questionType === "en-zh" ||
-    questionType === "choice-en-zh"
+    questionType === "choice-en-zh" ||
+    questionType === "review-recall"
   ) {
     if (word.partOfSpeech) {
       elements.questionPrompt.append(element("span", "pos", word.partOfSpeech));
     }
     elements.questionPrompt.append(document.createTextNode(word.word));
+    if (questionType === "review-recall") {
+      elements.audioControls.hidden = false;
+      elements.quizSpeedControls.hidden = false;
+    }
   } else {
     elements.questionPrompt.classList.add("audio-prompt");
     elements.questionPrompt.append(element("span", "sound-glyph", "♪"));
@@ -4722,6 +4899,8 @@ function renderQuiz() {
   state.renderedQuestionToken = questionToken;
 
   elements.answerForm.hidden = Boolean(round.feedback) || choiceQuestion;
+  elements.reviewRatingControls.hidden =
+    Boolean(round.feedback) || questionType !== "review-recall";
   renderAnswerChoices(round, word);
   elements.answerFeedback.hidden = !round.feedback;
   elements.feedbackDetails.hidden = !round.feedback;
@@ -4747,9 +4926,14 @@ function renderFeedback(feedback) {
   const wrong = !feedback.correct;
   elements.answerFeedback.classList.toggle("is-wrong", wrong);
   elements.feedbackIcon.textContent = wrong ? "×" : "✓";
-  elements.feedbackTitle.textContent = feedback.skipped
-    ? "本题已跳过"
-    : feedback.correct
+  elements.feedbackTitle.textContent =
+    feedback.reviewRating !== undefined
+      ? ["忘记了，将尽快再次复习", "已标记模糊，明天再复习", "认识，已延长复习间隔"][
+          feedback.reviewRating
+        ]
+      : feedback.skipped
+        ? "本题已跳过"
+        : feedback.correct
       ? feedback.matchType === "choice"
         ? "选择正确"
         : feedback.matchType === "synonym"
@@ -5575,6 +5759,16 @@ function bindEvents() {
     switchView("study");
   });
   elements.chooseGroupButton.addEventListener("click", () => switchView("study"));
+  elements.homeLearnCard.addEventListener("click", async () => {
+    state.settings.studyPhase = "new";
+    await saveSettings();
+    switchView("study");
+  });
+  elements.homeReviewCard.addEventListener("click", async () => {
+    state.settings.studyPhase = "review";
+    await saveSettings();
+    switchView("study");
+  });
   elements.homeLibraryButton.addEventListener("click", () => switchView("library"));
   elements.resumeLearningButton.addEventListener("click", () => {
     if (state.round) switchView("quiz");
@@ -6006,9 +6200,31 @@ function bindEvents() {
     );
     if (option) submitChoiceAnswer(option);
   });
+  elements.reviewRatingControls.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-review-rating]");
+    if (button) submitReviewRating(Number(button.dataset.reviewRating));
+  });
   elements.choiceSkipButton.addEventListener("click", () => submitCurrentAnswer(true));
+  elements.quizUndoButton.addEventListener("click", undoQuizAnswer);
+  elements.quizStarButton.addEventListener("click", () => {
+    const word = currentRoundWord();
+    if (word) toggleWordMark(state.round?.wordbookId || "local", word.key, "starred");
+  });
+  elements.quizFamiliarButton.addEventListener("click", () => {
+    const word = currentRoundWord();
+    if (word) toggleWordMark(state.round?.wordbookId || "local", word.key, "familiar");
+  });
+  elements.quizSpellingButton.addEventListener("click", toggleQuizSpellingMode);
+  elements.quizReplayMenuButton.addEventListener("click", () => {
+    const word = currentRoundWord();
+    if (word) speakWord(word.word);
+  });
+  elements.quizReportButton.addEventListener("click", reportCurrentWord);
+  elements.quizSkipMenuButton.addEventListener("click", () => submitCurrentAnswer(true));
+  elements.quizBackGroupMenuButton.addEventListener("click", () => switchView("study"));
   elements.skipQuestionButton.addEventListener("click", () => submitCurrentAnswer(true));
   elements.nextQuestionButton.addEventListener("click", advanceQuestion);
+  elements.feedbackAgainButton.addEventListener("click", markCurrentWordForgottenAgain);
   elements.feedbackDetails.addEventListener("click", (event) => {
     const button = event.target.closest("[data-feedback-speak]");
     if (button?.dataset.feedbackSpeak) speakWord(button.dataset.feedbackSpeak);
