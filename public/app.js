@@ -48,6 +48,7 @@ const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const DEFAULT_SETTINGS = {
   mode: "choice",
   count: "10",
+  studyPhase: "new",
   memorizeWordbook: "local",
   memorizeCount: "10",
   quizGroupIds: ["all"],
@@ -117,6 +118,8 @@ const state = {
   learningProgress: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
   wordMarks: Object.fromEntries(MEMORY_BOOK_IDS.map((id) => [id, {}])),
   memorizeSession: null,
+  memoryQuick: null,
+  learningBatch: null,
   lastMemorizeResult: null,
   memorizeLoading: false,
   settings: { ...DEFAULT_SETTINGS },
@@ -259,6 +262,7 @@ const elements = {
   nextPageButton: $("#nextPageButton"),
   deleteAllButton: $("#deleteAllButton"),
   quizMode: $("#quizMode"),
+  studyPhaseTabs: $("#studyPhaseTabs"),
   quizWordbook: $("#quizWordbook"),
   quizWordbookStatus: $("#quizWordbookStatus"),
   quizCount: $("#quizCount"),
@@ -293,6 +297,8 @@ const elements = {
   memoryProgressBar: $("#memoryProgressBar"),
   memoryWordMeta: $("#memoryWordMeta"),
   memoryWord: $("#memoryWord"),
+  memoryQuickChoices: $("#memoryQuickChoices"),
+  memoryQuickFeedback: $("#memoryQuickFeedback"),
   speakMemoryWordButton: $("#speakMemoryWordButton"),
   revealMeaningButton: $("#revealMeaningButton"),
   memoryDetails: $("#memoryDetails"),
@@ -358,6 +364,7 @@ const elements = {
   resultWrongList: $("#resultWrongList"),
   resultScope: $("#resultScope"),
   restartRoundButton: $("#restartRoundButton"),
+  startBatchTestButton: $("#startBatchTestButton"),
   reviewWrongButton: $("#reviewWrongButton"),
   resultHomeButton: $("#resultHomeButton"),
   sessionList: $("#sessionList"),
@@ -409,6 +416,9 @@ const elements = {
   sharedBookShortTitle: $("#sharedBookShortTitle"),
   sharedBookDescription: $("#sharedBookDescription"),
   sharedBookSource: $("#sharedBookSource"),
+  sharedDifficulty: $("#sharedDifficulty"),
+  sharedExam: $("#sharedExam"),
+  sharedJoinStatus: $("#sharedJoinStatus"),
   sharedSourceList: $("#sharedSourceList"),
   sharedCount: $("#sharedCount"),
   sharedWordList: $("#sharedWordList"),
@@ -964,10 +974,11 @@ async function loadWordMarks() {
 }
 
 async function loadAllData() {
-  const [words, sessions, savedSettings] = await Promise.all([
+  const [words, sessions, savedSettings, savedBatch] = await Promise.all([
     db.getAllWords(),
     db.getAllSessions(20),
     db.getSetting("userSettings", DEFAULT_SETTINGS),
+    db.getSetting("learningBatch", null),
   ]);
   await loadLearningProgress();
   await loadWordMarks();
@@ -992,8 +1003,11 @@ async function loadAllData() {
     ...(savedSettings && typeof savedSettings === "object" ? savedSettings : {}),
   };
   if (!Object.hasOwn(MODE_LABELS, state.settings.mode)) state.settings.mode = "choice";
-  if (!["10", "20", "30", "all"].includes(String(state.settings.count))) {
+  if (!["10", "15", "20"].includes(String(state.settings.count))) {
     state.settings.count = "10";
+  }
+  if (!["new", "review", "wrong"].includes(state.settings.studyPhase)) {
+    state.settings.studyPhase = "new";
   }
   if (!["10", "20", "30"].includes(String(state.settings.memorizeCount))) {
     state.settings.memorizeCount = "10";
@@ -1020,6 +1034,10 @@ async function loadAllData() {
       )].sort().slice(-730)
     : [];
   state.cloud.setAutoSyncEnabled(state.settings.autoSyncEnabled);
+  state.learningBatch =
+    savedBatch && Array.isArray(savedBatch.keys) && savedBatch.keys.length
+      ? savedBatch
+      : null;
   rebuildWordMap();
 }
 
@@ -1044,6 +1062,7 @@ function applySettingsToForm() {
   elements.memorizeCount.value = String(state.settings.memorizeCount);
   elements.speechRate.value = String(state.settings.rate);
   elements.speechRateValue.textContent = Number(state.settings.rate).toFixed(2);
+  renderStudyPhase();
   elements.quizSpeechRate.value = String(state.settings.rate);
   for (const button of $$("[data-quiz-rate]")) {
     button.classList.toggle(
@@ -1212,13 +1231,24 @@ function renderMy() {
 function updateAIAccessUI() {
   const cloud = state.cloud.getState();
   const endpointAvailable = state.aiConfigured === true;
-  const canToggle = endpointAvailable && cloud.signedIn && !state.recognizing;
+  const accountAvailable =
+    endpointAvailable &&
+    cloud.signedIn &&
+    state.aiHealth?.authorized === true &&
+    state.aiHealth?.aiAvailable === true;
+  const canToggle = accountAvailable && !state.recognizing;
   elements.aiToggle.disabled = !canToggle;
   elements.aiToggle.checked = canToggle && state.settings.aiEnabled === true;
   if (!endpointAvailable) {
     elements.aiAccessHint.textContent = state.aiHealthError || "服务不可达";
   } else if (!cloud.signedIn) {
     elements.aiAccessHint.textContent = "登录后可用";
+  } else if (state.aiHealth?.authorized === false) {
+    elements.aiAccessHint.textContent = "当前账号无 AI 权限";
+  } else if (Number(state.aiHealth?.quota?.remaining) === 0) {
+    elements.aiAccessHint.textContent = "今日 AI 额度已用完";
+  } else if (state.aiHealth?.aiAvailable === false) {
+    elements.aiAccessHint.textContent = "AI 服务不可用";
   } else if (state.settings.aiEnabled) {
     elements.aiAccessHint.textContent = "已开启";
   } else {
@@ -1226,13 +1256,16 @@ function updateAIAccessUI() {
   }
   elements.recognizeButton.disabled =
     state.recognizing ||
-    !endpointAvailable ||
-    !cloud.signedIn ||
+    !accountAvailable ||
     !state.settings.aiEnabled;
   elements.recognizeButton.title = !endpointAvailable
     ? state.aiHealthError || "AI 服务不可达"
     : !cloud.signedIn
       ? "请先登录指定账号"
+      : state.aiHealth?.authorized === false
+        ? "当前账号没有 AI 使用权限"
+        : Number(state.aiHealth?.quota?.remaining) === 0
+          ? "今天的 AI 额度已用完"
     : !state.settings.aiEnabled
       ? "请先开启 AI"
       : "AI 识别英文";
@@ -1415,6 +1448,7 @@ function switchView(view, { updateHash = true } = {}) {
     updateMemorizeOverview().catch(() => {});
   }
   if (target === "study") {
+    renderStudyPhase();
     renderGroupControls();
     renderClassificationGroups();
     updateQuizPoolCount();
@@ -1510,9 +1544,34 @@ async function requestRecognitionBatch(entries) {
   }
   try {
     const data = await state.cloud.recognizeWords(entries.map((entry) => entry.word));
-    if (data.quota) state.aiQuota = data.quota;
+    if (data.quota) {
+      state.aiQuota = data.quota;
+      state.aiHealth = {
+        ...(state.aiHealth || {}),
+        quota: {
+          used: Number(data.quota.used || 0),
+          remaining: Math.max(
+            0,
+            Number(data.quota.limit || 0) - Number(data.quota.used || 0)
+          ),
+          limit: Number(data.quota.limit || 0),
+        },
+      };
+      updateAIAccessUI();
+    }
     return data.items;
   } catch (error) {
+    if (error.code === "AI_DAILY_LIMIT") {
+      state.aiHealth = {
+        ...(state.aiHealth || {}),
+        aiAvailable: false,
+        quota: { ...(state.aiHealth?.quota || {}), remaining: 0 },
+      };
+      updateAIAccessUI();
+    }
+    if (error.code === "INVALID_SESSION" || error.status === 401) {
+      await fetchHealth();
+    }
     if (error instanceof ApiError) throw error;
     throw new ApiError(error.message || "AI 服务暂时不可用。", {
       code: error.code || "NETWORK_ERROR",
@@ -1550,10 +1609,11 @@ function canSplitBatch(error) {
 }
 
 function markRecognitionFailure(run, entry, error) {
+  const trace = [error.code, error.requestId].filter(Boolean).join(" · ");
   run.failures.push({
     key: entry.key,
     word: entry.word,
-    message: error.message || "识别失败。",
+    message: `${error.message || "识别失败。"}${trace ? `（${trace}）` : ""}`,
   });
   setServiceError(error.message || "识别失败");
 }
@@ -2935,6 +2995,23 @@ function renderSharedLibrary() {
   elements.sharedBookShortTitle.textContent = book.shortTitle;
   elements.sharedBookDescription.textContent = book.description;
   elements.sharedBookSource.textContent = `来源定位：${book.sourceLabel}`;
+  const bookFacts = {
+    ielts: ["B2–C1", "IELTS 雅思"],
+    dse: ["B2–C1", "DSE 香港中学文凭考试"],
+    cet4: ["A2–B2", "CET-4 大学英语四级"],
+    cet6: ["B2–C1", "CET-6 大学英语六级"],
+    trending: ["A1–C1", "日常与热门主题"],
+  };
+  const [difficulty, exam] = bookFacts[book.id] || ["—", "综合"];
+  elements.sharedDifficulty.textContent = `难度：${difficulty}`;
+  elements.sharedExam.textContent = `适用：${exam}`;
+  const importedCount = state.words.filter(
+    (word) => word.wordbookId === book.id || word.source === book.id
+  ).length;
+  const learnedCount = Object.keys(state.learningProgress[book.id] || {}).length;
+  elements.sharedJoinStatus.textContent = importedCount
+    ? `已加入：${importedCount} 词 · 已学 ${learnedCount}`
+    : "尚未加入我的词库";
   renderSharedSources();
   clearElement(elements.sharedWordList);
 
@@ -3455,11 +3532,16 @@ function updateQuizPoolCount() {
       mark?.familiar &&
       (!manifest?.wordShards || Object.hasOwn(manifest.wordShards, key))
   ).length;
-  const count =
+  const phase = state.settings.studyPhase || "new";
+  const localPool =
     wordbookId === "local"
       ? eligibleQuizWords(state.words).filter(
           (word) => !marks[word.key]?.familiar && wordMatchesQuizScope(word)
-        ).length
+        )
+      : [];
+  const count =
+    wordbookId === "local"
+      ? studyPhaseWords(localPool, phase).length
       : Math.max(0, (sharedBook?.count ?? 0) - familiarCount);
   elements.quizPoolCount.textContent = `可抽背词条：${count}`;
   elements.quizWordbookStatus.textContent =
@@ -3470,6 +3552,49 @@ function updateQuizPoolCount() {
         : "首次使用需下载";
   elements.startQuizButton.disabled = count === 0;
   elements.quickStartButton.disabled = count === 0;
+  elements.startQuizButton.textContent =
+    phase === "review"
+      ? "开始到期复习"
+      : phase === "wrong"
+        ? "开始错题强化"
+        : "开始新学";
+}
+
+function studyPhaseWords(words, phase = state.settings.studyPhase || "new") {
+  const now = Date.now();
+  if (phase === "review") {
+    return words
+      .filter(
+        (word) =>
+          Number.isFinite(Number(word.nextReviewAt)) &&
+          Number(word.nextReviewAt) <= now
+      )
+      .sort((a, b) => Number(a.nextReviewAt) - Number(b.nextReviewAt));
+  }
+  if (phase === "wrong") {
+    return words
+      .filter((word) => Number(word.wrongCount || 0) > 0)
+      .sort(
+        (a, b) =>
+          Number(b.wrongStreak || 0) - Number(a.wrongStreak || 0) ||
+          Number(b.wrongCount || 0) - Number(a.wrongCount || 0)
+      );
+  }
+  const fresh = words.filter(
+    (word) => !word.lastReviewedAt && !Number.isFinite(Number(word.nextReviewAt))
+  );
+  return fresh.length ? fresh : words;
+}
+
+function renderStudyPhase() {
+  const phase = state.settings.studyPhase || "new";
+  for (const button of $$("[data-study-phase]")) {
+    button.classList.toggle("is-active", button.dataset.studyPhase === phase);
+    button.setAttribute(
+      "aria-selected",
+      button.dataset.studyPhase === phase ? "true" : "false"
+    );
+  }
 }
 
 function renderStats() {
@@ -3780,6 +3905,71 @@ async function persistActiveMemorizeSession() {
   await db.setSetting("activeMemorize", state.memorizeSession).catch(() => {});
 }
 
+function memoryQuickCandidates(session) {
+  if (session.source === "local") return state.words;
+  const record = state.shared.loadedBooks[session.source];
+  if (!record) return Object.values(session.remaining || {}).flat();
+  return Object.values(record.shards || {}).flatMap((shard) =>
+    (shard.words || []).map(normalizeSharedWord)
+  );
+}
+
+function renderMemoryQuickChoices(session) {
+  const word = session.current;
+  const token = `${session.source}:${word.key}`;
+  if (state.memoryQuick?.token !== token) {
+    const options = buildChoiceOptions(word, "choice-en-zh", {
+      primaryCandidates: memoryQuickCandidates(session),
+      fallbackCandidates: state.words,
+    });
+    const labels = ["以上都不对", "暂无匹配释义", "不在这组选项中"];
+    for (const label of labels) {
+      if (options.length >= 4) break;
+      options.push({ key: `none-${options.length}`, label, correct: false });
+    }
+    state.memoryQuick = { token, options, selectedKey: "" };
+  }
+  clearElement(elements.memoryQuickChoices);
+  for (const [index, option] of state.memoryQuick.options.entries()) {
+    const button = element("button", "answer-choice");
+    button.type = "button";
+    button.dataset.memoryChoiceKey = option.key;
+    button.disabled = session.revealed === true;
+    if (session.revealed) {
+      if (option.correct) {
+        button.classList.add("is-correct");
+      } else if (option.key === state.memoryQuick.selectedKey) {
+        button.classList.add("is-wrong");
+      }
+    }
+    button.append(
+      element("span", "answer-choice-index", String.fromCharCode(65 + index)),
+      element("span", "answer-choice-label", option.label)
+    );
+    elements.memoryQuickChoices.append(button);
+  }
+  const selected = state.memoryQuick.options.find(
+    (option) => option.key === state.memoryQuick.selectedKey
+  );
+  elements.memoryQuickFeedback.textContent =
+    session.revealed && selected
+      ? selected.correct
+        ? "选择正确，请继续完成记忆评分。"
+        : "选择错误，正确释义已在下方展开。"
+      : "先快速判断，再显示完整释义。";
+}
+
+async function answerMemoryQuickChoice(optionKey) {
+  const session = state.memorizeSession;
+  if (!session?.current || session.revealed) return;
+  const option = state.memoryQuick?.options?.find((item) => item.key === optionKey);
+  if (!option) return;
+  state.memoryQuick.selectedKey = option.key;
+  session.revealed = true;
+  await persistActiveMemorizeSession();
+  renderMemorize();
+}
+
 function renderMemorize() {
   const session = state.memorizeSession;
   const result = state.lastMemorizeResult;
@@ -3806,6 +3996,7 @@ function renderMemorize() {
     .filter(Boolean)
     .join(" · ");
   elements.memoryWord.textContent = word.word;
+  renderMemoryQuickChoices(session);
 
   clearElement(elements.memoryMeanings);
   for (const meaning of parseMeaningList(word.meanings)) {
@@ -4026,6 +4217,7 @@ function createRound({
   poolKeys = null,
   count = state.settings.count,
   label = "",
+  mode = state.settings.mode,
 } = {}) {
   if (
     state.round &&
@@ -4043,7 +4235,7 @@ function createRound({
       (wordbookId !== "local" || wordMatchesQuizScope(word))
   );
   const queue = buildRoundQueue(normalizedPool, {
-    mode: state.settings.mode,
+    mode,
     count,
     poolKeys,
     prioritizeDue: wordbookId === "local" && !poolKeys,
@@ -4070,7 +4262,7 @@ function createRound({
   );
   state.round = {
     id: globalThis.crypto?.randomUUID?.() || `round-${Date.now()}`,
-    mode: state.settings.mode,
+    mode,
     targetCount,
     allMode: count === "all",
     poolKeys: poolKeys ? [...poolKeys] : null,
@@ -4151,12 +4343,85 @@ async function startRegularRound() {
       return;
     }
   }
-  createRound({
+  const phase = state.settings.studyPhase || "new";
+  const scopeKeys = null;
+  if (wordbookId === "local") {
+    const scopedPool = eligibleQuizWords(wordPool).filter(
+      (word) =>
+        !state.wordMarks.local?.[word.key]?.familiar && wordMatchesQuizScope(word)
+    );
+    wordPool = studyPhaseWords(scopedPool, phase);
+    if (!wordPool.length) {
+      toast(
+        phase === "review"
+          ? "今天没有到期复习的单词。"
+          : phase === "wrong"
+            ? "当前分组还没有错题。"
+            : "当前分组没有可新学的单词。"
+      );
+      return;
+    }
+  }
+  const roundMode =
+    phase === "new" && state.settings.mode === "choice"
+      ? "choice"
+      : state.settings.mode;
+  const label = phase === "new" ? "new-learn" : phase === "review" ? "due-review" : "wrong-drill";
+  const created = createRound({
     wordPool,
     wordbookId,
     count: elements.quizCount.value,
-    label: "",
+    poolKeys: scopeKeys,
+    label,
+    mode: roundMode,
   });
+  if (created && phase === "new" && state.round) {
+    const snapshot = state.round.wordSnapshot;
+    state.learningBatch = {
+      id: state.round.id,
+      stage: "learn",
+      wordbookId,
+      wordbookTitle: state.round.wordbookTitle,
+      scopeLabel: state.round.scopeLabel,
+      keys: [
+        state.round.current?.key,
+        ...state.round.pending.map((item) => item.key),
+      ].filter(Boolean),
+      wordSnapshot: snapshot,
+      createdAt: Date.now(),
+    };
+    await db.setSetting("learningBatch", state.learningBatch).catch(() => {});
+  }
+}
+
+async function startBatchTest() {
+  const batch = state.learningBatch;
+  if (!batch || batch.stage !== "learn" || !batch.keys?.length) {
+    toast("当前没有可测试的学习组。");
+    return;
+  }
+  const sourceWords =
+    batch.wordbookId === "local"
+      ? state.words
+      : Object.values(batch.wordSnapshot || {});
+  const poolByKey = new Map(sourceWords.map((word) => [word.key, word]));
+  const wordPool = batch.keys.map((key) => poolByKey.get(key)).filter(Boolean);
+  if (!wordPool.length) {
+    toast("本组单词已被删除，请重新开始一组。", "error");
+    return;
+  }
+  const created = createRound({
+    wordPool,
+    wordbookId: batch.wordbookId,
+    poolKeys: batch.keys,
+    count: "all",
+    label: "batch-test",
+    mode: "choice",
+  });
+  if (created) {
+    batch.stage = "test";
+    await db.setSetting("learningBatch", batch).catch(() => {});
+  }
 }
 
 function startWrongReview() {
@@ -4614,6 +4879,10 @@ async function finishActiveRound() {
   if (!round) return;
   state.round = null;
   await db.deleteSetting("activeRound").catch(() => {});
+  if (round.label === "batch-test" && state.learningBatch) {
+    state.learningBatch = null;
+    await db.deleteSetting("learningBatch").catch(() => {});
+  }
   if (!round.history.length) {
     state.lastResult = null;
     renderQuiz();
@@ -4691,6 +4960,13 @@ function renderRoundResult(session) {
     elements.resultWrongList.append(item);
   }
   elements.reviewWrongButton.disabled = !session.wrongWords?.length;
+  const canStartBatchTest =
+    session.label === "new-learn" &&
+    state.learningBatch?.stage === "learn" &&
+    state.learningBatch?.keys?.length > 0;
+  elements.startBatchTestButton.hidden = !canStartBatchTest;
+  elements.restartRoundButton.textContent =
+    session.label === "batch-test" ? "开始下一组" : "重新开始一轮";
 }
 
 function reconcileRoundCollections(round) {
@@ -5678,6 +5954,10 @@ function bindEvents() {
     if (word) speakWord(word.word);
   });
   elements.revealMeaningButton.addEventListener("click", revealMemoryMeaning);
+  elements.memoryQuickChoices.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-memory-choice-key]");
+    if (button) answerMemoryQuickChoice(button.dataset.memoryChoiceKey);
+  });
   elements.prevMemoryButton.addEventListener("click", previousMemoryCard);
   elements.nextMemoryButton.addEventListener("click", nextMemoryCard);
   elements.memoryRatingRow.addEventListener("click", (event) => {
@@ -5801,7 +6081,16 @@ function bindEvents() {
     }
   });
   elements.restartRoundButton.addEventListener("click", startRegularRound);
+  elements.startBatchTestButton.addEventListener("click", startBatchTest);
   elements.reviewWrongButton.addEventListener("click", startWrongReview);
+  elements.studyPhaseTabs.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-study-phase]");
+    if (!button) return;
+    state.settings.studyPhase = button.dataset.studyPhase;
+    await saveSettings();
+    renderStudyPhase();
+    updateQuizPoolCount();
+  });
 
   elements.exportJsonButton.addEventListener("click", exportJson);
   elements.exportCsvButton.addEventListener("click", exportCsv);

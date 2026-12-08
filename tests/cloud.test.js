@@ -114,6 +114,7 @@ test("expired AI sessions refresh the login token before retrying", async () => 
     requests.push({
       url: String(url),
       authorization: options.headers?.Authorization || options.headers?.authorization || "",
+      apikey: options.headers?.apikey || "",
     });
     if (String(url).includes("grant_type=refresh_token")) {
       return new Response(
@@ -156,6 +157,7 @@ test("expired AI sessions refresh the login token before retrying", async () => 
     assert.equal(result.items[0].meanings[0], "苹果");
     assert.match(requests[0].url, /grant_type=refresh_token/);
     assert.equal(requests[1].authorization, "Bearer refreshed-token");
+    assert.equal(requests[1].apikey, "sb_publishable_example");
   } finally {
     globalThis.fetch = originalFetch;
     globalThis.localStorage = originalLocalStorage;

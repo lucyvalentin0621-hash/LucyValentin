@@ -1290,6 +1290,22 @@ select:focus {
   line-height: 1.5;
 }
 
+.shared-book-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.shared-book-facts span {
+  padding: 5px 9px;
+  color: var(--theme-text);
+  font-size: 14px;
+  background: color-mix(in srgb, var(--theme-accent) 9%, var(--theme-card));
+  border: 1px solid color-mix(in srgb, var(--theme-accent) 20%, transparent);
+  border-radius: 999px;
+}
+
 .shared-actions {
   display: flex;
   flex: 0 0 auto;
@@ -7720,7 +7736,7 @@ body[data-view="home"] .more-nav {
 
 .my-entry-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1fr;
   gap: 12px;
 }
 
@@ -7818,12 +7834,18 @@ body[data-view="home"] .more-nav {
   margin-top: 18px;
 }
 
+@media (min-width: 821px) {
+  .answer-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .answer-choice {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-  min-height: 52px;
+  min-height: 48px;
   padding: 12px 14px;
   color: var(--theme-text);
   font-size: 16px;
@@ -7833,6 +7855,32 @@ body[data-view="home"] .more-nav {
   background: color-mix(in srgb, var(--theme-card) 96%, transparent);
   border: 1px solid color-mix(in srgb, var(--theme-title) 16%, transparent);
   border-radius: 14px;
+}
+
+.study-phase-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 6px;
+  background: color-mix(in srgb, var(--theme-card) 92%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-title) 13%, transparent);
+  border-radius: 18px;
+}
+
+.study-phase-tab {
+  min-height: 48px;
+  padding: 8px 10px;
+  color: var(--theme-text);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 13px;
+}
+
+.study-phase-tab.is-active {
+  color: var(--theme-accent-text);
+  background: var(--theme-accent);
 }
 
 .answer-choice:hover,
@@ -8016,4 +8064,25 @@ body[data-view="home"] .more-nav {
   .quiz-toolbar {
     margin-bottom: calc(76px + env(safe-area-inset-bottom));
   }
+}
+
+.memory-quick-choices {
+  margin-top: 14px;
+}
+
+.memory-quick-feedback {
+  min-height: 24px;
+  margin: 10px 0 0;
+  color: var(--theme-muted);
+  font-size: 14px;
+}
+
+.memory-hint,
+.memory-difference {
+  margin: 10px 0;
+  padding: 10px 12px;
+  color: var(--theme-text);
+  line-height: 1.6;
+  background: color-mix(in srgb, var(--theme-card) 90%, transparent);
+  border-radius: 12px;
 }

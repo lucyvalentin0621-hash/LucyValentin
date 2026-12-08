@@ -99,6 +99,7 @@ function aiResponseError(data, status) {
   );
   error.code = code;
   error.status = status;
+  error.requestId = data?.requestId || "";
   error.retryable = ![400, 401, 402, 403, 429].includes(status);
   return error;
 }
@@ -420,7 +421,22 @@ export class CloudService {
       body: JSON.stringify({ items: words }),
       timeoutMs: AI_TIMEOUT_MS,
     };
-    const response = await this.authRest("/functions/v1/recognize", requestOptions);
+    let response;
+    try {
+      response = await this.authRest("/functions/v1/recognize", requestOptions);
+    } catch (error) {
+      if (error.code === "SERVICE_UNREACHABLE") {
+        throw networkError(
+          "AI 接口不可达，可能是网络、DNS 或浏览器 CORS 阻止，请稍后重试。",
+          "AI_CORS_OR_NETWORK",
+          error
+        );
+      }
+      if (error.code === "NETWORK_TIMEOUT") {
+        throw networkError("AI 接口请求超时，请稍后重试。", "AI_TIMEOUT", error);
+      }
+      throw error;
+    }
     const data = safeJson(await response.text());
     if (!response.ok) {
       throw aiResponseError(data, response.status);
@@ -435,18 +451,27 @@ export class CloudService {
     if (!this.configured) {
       throw networkError("AI 服务地址尚未配置。", "AI_NOT_CONFIGURED");
     }
-    const response = await this.request(
-      `${this.config.supabaseUrl}/functions/v1/recognize`,
-      {
-        headers: {
-          ...this.authHeaders(),
-          Accept: "application/json",
-          "X-Vocab-Client": "vocab-trail-web",
-        },
-        cache: "no-store",
+    const healthOptions = {
+      headers: {
+        Accept: "application/json",
+        "X-Vocab-Client": "vocab-trail-web",
       },
-      10_000
-    );
+      cache: "no-store",
+      timeoutMs: 10_000,
+    };
+    const response = this.signedIn
+      ? await this.authRest("/functions/v1/recognize", healthOptions)
+      : await this.request(
+          `${this.config.supabaseUrl}/functions/v1/recognize`,
+          {
+            ...healthOptions,
+            headers: {
+              ...this.authHeaders(),
+              ...healthOptions.headers,
+            },
+          },
+          10_000
+        );
     const data = safeJson(await response.text());
     if (!response.ok || data?.status !== "ok") {
       throw aiResponseError(data, response.status);

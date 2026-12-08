@@ -38,13 +38,19 @@ function corsHeaders(request: Request) {
 }
 
 function jsonResponse(request: Request, status: number, body: unknown) {
-  return new Response(JSON.stringify(body), {
+  const requestId = crypto.randomUUID();
+  const payload =
+    body && typeof body === "object" && !Array.isArray(body)
+      ? { ...(body as Record<string, unknown>), requestId }
+      : { data: body, requestId };
+  return new Response(JSON.stringify(payload), {
     status,
     headers: {
       ...corsHeaders(request),
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "X-Request-Id": requestId,
     },
   });
 }
@@ -88,8 +94,8 @@ function validateWords(body: unknown, maxBatch = MAX_BATCH) {
   return words;
 }
 
-function healthResponse(request: Request) {
-  return jsonResponse(request, 200, {
+async function healthResponse(request: Request) {
+  const base = {
     status: "ok",
     service: "vocab-trail-recognize",
     aiConfigured: Boolean(
@@ -103,6 +109,93 @@ function healthResponse(request: Request) {
     guestBatchSize: 0,
     maxInputChars: MAX_WORD_LENGTH,
     checkedAt: new Date().toISOString(),
+  };
+  const authHeader = request.headers.get("Authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) {
+    return jsonResponse(request, 200, {
+      ...base,
+      authenticated: false,
+      authorized: false,
+      aiAvailable: false,
+    });
+  }
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const publishableKey =
+    request.headers.get("apikey") ||
+    Deno.env.get("SUPABASE_ANON_KEY") ||
+    Deno.env.get("SUPABASE_PUBLISHABLE_KEY") ||
+    "";
+  if (!supabaseUrl || !publishableKey) {
+    return jsonResponse(request, 503, {
+      error: { code: "AUTH_NOT_CONFIGURED", message: "认证服务未配置。" },
+    });
+  }
+  const supabase = createClient(supabaseUrl, publishableKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false },
+  });
+  const { data: authData, error: authError } = await supabase.auth.getUser();
+  if (authError || !authData.user) {
+    return jsonResponse(request, 401, {
+      error: { code: "INVALID_SESSION", message: "登录已过期，请重新登录。" },
+    });
+  }
+  const allowedEmails = (Deno.env.get("AI_ALLOWED_EMAILS") || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  const authorized =
+    allowedEmails.length === 0 ||
+    allowedEmails.includes(String(authData.user.email || "").toLowerCase());
+  if (!authorized) {
+    return jsonResponse(request, 200, {
+      ...base,
+      authenticated: true,
+      authorized: false,
+      aiAvailable: false,
+      error: {
+        code: "AI_NOT_ALLOWED",
+        message: "当前账号未获得 AI 使用权限。",
+      },
+    });
+  }
+  const dailyLimit = parseInteger(
+    Deno.env.get("AI_DAILY_LIMIT"),
+    DEFAULT_DAILY_LIMIT,
+    1,
+    500,
+  );
+  const today = new Date().toISOString().slice(0, 10);
+  const { data: usage, error: usageError } = await supabase
+    .from("ai_usage")
+    .select("request_count")
+    .eq("user_id", authData.user.id)
+    .eq("usage_date", today)
+    .maybeSingle();
+  if (usageError) {
+    return jsonResponse(request, 503, {
+      error: {
+        code: "QUOTA_CHECK_FAILED",
+        message: "AI 使用额度检查失败，请确认已运行 ai_schema.sql。",
+      },
+    });
+  }
+  const used = Number(usage?.request_count || 0);
+  const remaining = Math.max(0, dailyLimit - used);
+  return jsonResponse(request, 200, {
+    ...base,
+    authenticated: true,
+    authorized: true,
+    aiAvailable: base.aiConfigured && remaining > 0,
+    quota: { used, remaining, limit: dailyLimit },
+    ...(remaining <= 0
+      ? {
+          error: {
+            code: "AI_DAILY_LIMIT",
+            message: "今天的 AI 使用额度已用完。",
+          },
+        }
+      : {}),
   });
 }
 

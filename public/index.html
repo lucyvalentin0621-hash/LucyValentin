@@ -305,6 +305,11 @@
                 <h2 id="sharedBookTitle">雅思热门词汇</h2>
                 <p class="shared-book-description" id="sharedBookDescription" hidden></p>
                 <p class="shared-book-source" id="sharedBookSource" hidden></p>
+                <div class="shared-book-facts">
+                  <span id="sharedDifficulty">难度：—</span>
+                  <span id="sharedExam">适用：—</span>
+                  <span id="sharedJoinStatus">尚未加入我的词库</span>
+                </div>
               </div>
               <div class="shared-actions">
                 <label class="search-box shared-search" for="sharedSearch">
@@ -416,6 +421,8 @@
                 <button class="button button-secondary memory-listen" id="speakMemoryWordButton" type="button">
                   ♪ 播放读音
                 </button>
+                <div class="answer-choices memory-quick-choices" id="memoryQuickChoices"></div>
+                <p class="memory-quick-feedback" id="memoryQuickFeedback" aria-live="polite"></p>
                 <button class="button button-primary memory-reveal" id="revealMeaningButton" type="button">
                   显示释义
                 </button>
@@ -483,6 +490,12 @@
           <h1 id="studyHeading">选择学习</h1>
         </div>
 
+        <div class="study-phase-tabs" id="studyPhaseTabs" role="tablist" aria-label="学习阶段">
+          <button class="study-phase-tab is-active" type="button" data-study-phase="new">新学 Learn</button>
+          <button class="study-phase-tab" type="button" data-study-phase="review">复习 Review</button>
+          <button class="study-phase-tab" type="button" data-study-phase="wrong">错题强化</button>
+        </div>
+
         <div class="study-layout">
           <aside class="panel quiz-settings" aria-labelledby="quizSettingsHeading">
             <div class="panel-heading compact">
@@ -518,9 +531,8 @@
             <label class="field-label" for="quizCount">本轮题数</label>
             <select id="quizCount">
               <option value="10" selected>10 题</option>
+              <option value="15">15 题</option>
               <option value="20">20 题</option>
-              <option value="30">30 题</option>
-              <option value="all">全部单词</option>
             </select>
 
             <button class="button button-primary full-width" id="startQuizButton" type="button">
@@ -660,6 +672,9 @@
               </div>
               <div class="result-wrong-list" id="resultWrongList"></div>
               <div class="result-actions">
+                <button class="button button-primary" id="startBatchTestButton" type="button" hidden>
+                  开始本组测试
+                </button>
                 <button class="button button-primary" id="restartRoundButton" type="button">
                   重新开始一轮
                 </button>
